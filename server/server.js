@@ -5,7 +5,7 @@
  *   GET  /                       the client (public/index.html)
  *   POST /api/join               {token|none, name, seat}  -> player session
  *   GET  /api/state              projection + your seat
- *   GET  /api/stream             SSE, pushes a snapshot after every event
+ *   GET  /api/poll?since=N       long poll: returns when the log moves (or after 25 s)
  *   POST /api/config             host: {seatCount, aiCount}
  *   POST /api/start              host: deal a round
  *   POST /api/action             {type:'SHAKE'|'LEG_BET'|'DESERT_TILE'|'RACE_BET', ...}
@@ -50,7 +50,6 @@ const SECRET = readOrCreateSecret();
 const store = new Store(DATA_DIR);
 store.init();
 
-const sseClients = new Map();     // tableId -> Set<{res, pid}>
 const loginAttempts = new Map();  // ip -> {count, resetAt}
 
 /* ------------------------------------------------------------------ */
@@ -228,50 +227,13 @@ function inviteUrl(req, code) {
 /* SSE                                                                 */
 /* ------------------------------------------------------------------ */
 
-function subscribe(tableId, req, res, sid) {
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-store, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no'
-  });
-  res.write('retry: 3000\n\n');
-  res.write(`event: hello\ndata: ${JSON.stringify({ tableId, seq: (store.load(tableId) || {}).seq || 0 })}\n\n`);
-  if (!sseClients.has(tableId)) sseClients.set(tableId, new Set());
-  const client = { res, sid };
-  sseClients.get(tableId).add(client);
-  req.on('close', () => {
-    const set = sseClients.get(tableId);
-    if (set) { set.delete(client); if (!set.size) sseClients.delete(tableId); }
-  });
-}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function broadcast(tableId) {
-  const set = sseClients.get(tableId);
-  if (!set || !set.size) return;
-  const d = store.load(tableId);
-  if (!d) return;
-  for (const client of [...set]) {
-    try {
-      const view = viewFor(tableId, client.sid);
-      client.res.write(`event: state\ndata: ${JSON.stringify(view)}\n\n`);
-    } catch {
-      try { client.res.end(); } catch { /* ignore */ }
-      set.delete(client);
-    }
-  }
-}
-
-setInterval(() => {
-  for (const set of sseClients.values()) {
-    for (const client of [...set]) {
-      try { client.res.write(': ping\n\n'); } catch { set.delete(client); }
-    }
-  }
-  for (const tableId of sseClients.keys()) {
-    try { advanceBots(tableId); } catch (err) { console.error('bot tick failed', tableId, err.message); }
-  }
-}, 2000).unref();
+/* Long polling: hold the request until the projection's seq differs from the
+ * caller's, ticking bots while we wait. Nothing about the game is kept in this
+ * process beyond the in-flight requests themselves. */
+const POLL_HOLD_MS = 25000;
+const POLL_TICK_MS = 350;
 
 /* ------------------------------------------------------------------ */
 /* game flow                                                           */
@@ -350,8 +312,7 @@ function postProcess(tableId) {
         finalStandings: overall.finalStandings
       }
     }, 'system');
-    broadcast(tableId);
-    return;
+      return;
   }
 
   if (st.rolledCount >= 5) {
@@ -368,8 +329,7 @@ function postProcess(tableId) {
       type: 'LEG_STARTED',
       payload: { legNumber: nextLeg, firstPlayerIdx: (st.leg) % st.players.length }
     }, 'system');
-    broadcast(tableId);
-  }
+    }
 
   // Bots are advanced lazily by the next request (see advanceBots); no timers.
 }
@@ -394,7 +354,6 @@ function advanceBots(tableId) {
   if (!ev) return false;
   append(tableId, ev, cur.id);
   postProcess(tableId);
-  broadcast(tableId);
   return true;
 }
 
@@ -406,7 +365,6 @@ function doAction(tableId, pid, action) {
   const ev = rules.actionToEvent(d.state, action, pid, Math.random);
   if (!ev) return { status: 400, error: 'Unsupported action.' };
   append(tableId, ev, pid);
-  broadcast(tableId);
   postProcess(tableId);
   return { status: 200, seq: store.load(tableId).seq };
 }
@@ -560,8 +518,7 @@ async function route(req, res, pathname, query) {
     if (!plan.already) {
       const pid = `p-${plan.seat}-${crypto.randomBytes(3).toString('hex')}`;
       append(tableId, { type: 'PLAYER_JOINED', payload: { seat: plan.seat, sid, pid, name } }, sid);
-      broadcast(tableId);
-    }
+        }
     setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
     return sendJson(res, 200, { ...viewFor(tableId, sid), joined: true });
   }
@@ -580,7 +537,6 @@ async function route(req, res, pathname, query) {
     if (!plan.already) {
       const pid = `p-${plan.seat}-${crypto.randomBytes(3).toString('hex')}`;
       append(sess.tableId, { type: 'PLAYER_JOINED', payload: { seat: plan.seat, sid: sess.sid, pid, name } }, sess.sid);
-      broadcast(sess.tableId);
     }
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
@@ -594,11 +550,23 @@ async function route(req, res, pathname, query) {
     return sendJson(res, 200, view);
   }
 
-  if (pathname === '/api/stream' && method === 'GET') {
+  if (pathname === '/api/poll' && method === 'GET') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
-    if (!store.load(sess.tableId)) return sendJson(res, 404, { error: 'Table not found.' });
-    return subscribe(sess.tableId, req, res, sess.sid);
+    const since = Number(query.get('since') || 0);
+    const deadline = Date.now() + POLL_HOLD_MS;
+    let view = null;
+    for (;;) {
+      advanceBots(sess.tableId);
+      const d = store.load(sess.tableId);
+      if (!d) return sendJson(res, 404, { error: 'Table not found.' });
+      if (d.seq !== since || Date.now() >= deadline) {
+        view = viewFor(sess.tableId, sess.sid);
+        break;
+      }
+      await sleep(POLL_TICK_MS);
+    }
+    return sendJson(res, 200, view ? { ...view, polled: true } : { error: 'Table not found.' });
   }
 
   if (pathname === '/api/config' && method === 'POST') {
@@ -621,7 +589,6 @@ async function route(req, res, pathname, query) {
       return sendJson(res, 409, { error: 'Those settings would remove a seated player.' });
     }
     append(sess.tableId, { type: 'SEAT_CONFIGURED', payload: { seatCount, aiCount } }, sess.sid);
-    broadcast(sess.tableId);
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
@@ -634,7 +601,6 @@ async function route(req, res, pathname, query) {
     if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
     if (!d.state.seats.length) return sendJson(res, 409, { error: 'Nobody is seated yet.' });
     startRound(sess.tableId);
-    broadcast(sess.tableId);
     postProcess(sess.tableId);
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
@@ -665,7 +631,6 @@ async function route(req, res, pathname, query) {
     if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can reopen the table.' });
     if (d.state.phase !== 'finished') return sendJson(res, 409, { error: 'The race is still running.' });
     append(sess.tableId, { type: 'ROUND_RESET', payload: {} }, sess.sid);
-    broadcast(sess.tableId);
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 

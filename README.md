@@ -22,13 +22,16 @@ scripts/build-client.py  regenerates public/index.html
 deploy/                  systemd unit + nginx prefix + install script
 ```
 
-- **Event sourcing, plain files.** Every table owns `data/tables/<tableId>/events.jsonl`:
-  append-only, one JSON object per line, hash-chained (sha256 over `prev_hash` + the event).
-  State is a fold of that log; the browser never decides an outcome.
+- **Event sourcing, one file per event.** Every table owns `data/tables/<tableId>/events/`
+  with `000001-GAME_STARTED-<hash>.json`, `000002-…`: append-only, hash-chained (sha256 over
+  `prev_hash` + the event), and the sequence number in the filename *is* the index — there
+  are no byte offsets anywhere. State is a fold of those files; the browser never decides an
+  outcome.
 - **Fast projections, no scans.** After every append the projection is written to
-  `state.json` together with the **byte offset** it has consumed, so a restart reads only the
-  tail past that offset. `data/index/tables.json` and `data/index/invites.json` answer
-  "which table does this link point at" and "what is live" without touching old games.
+  `state.json` (seq X + state), so a read lists `events/`, skips every file `<= X` by its
+  sequence prefix, and applies only the newer ones. `data/index/tables.json` and
+  `data/index/invites.json` answer "which table does this link point at" and "what is live"
+  without touching old games.
 - **Stateless by construction.** The process holds nothing: every request reads
   `state.json` (the projection at event X) plus the bytes appended after its recorded
   offset, so any request on any worker can answer. Appends serialise on a `mkdir` lock and
@@ -43,8 +46,9 @@ deploy/                  systemd unit + nginx prefix + install script
   check. Actions are only accepted from the player whose turn it is.
 - **Invites.** `CML-XXXX-XXXX` codes are server-side records with a seat cap, expiry and a
   revoke flag; the link is `…/camelup-v2/?t=CODE`. Tokens are never checked in the browser.
-- **Live updates.** SSE (`/api/stream`) pushes a snapshot after every event; the client falls
-  back to polling if the stream drops.
+- **Live updates.** Long polling: `GET /api/poll?since=<seq>` is held until the table's seq
+  moves (or 25 s) and returns the projection. The client runs one poll at a time, so no
+  socket or server-side subscription state is needed.
 - **Bots.** Server-side heuristics act for computer seats about 1.2 s after their turn starts,
   and are re-scheduled on boot if the process restarts mid-game.
 

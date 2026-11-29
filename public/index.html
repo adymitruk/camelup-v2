@@ -1081,14 +1081,13 @@
         view: null,
         token: null,
         busy: false,
-        es: null,
+        polling: false,
         admin: false,
         lastLegCount: 0,
         lastLeg: null,
         lastHistory: 0,
         sceneReady: false,
         finishedShown: false,
-        pollTimer: null
       };
 
       async function api(path, { method = 'GET', body } = {}) {
@@ -1286,27 +1285,35 @@
 
       /* ---------------- live updates ---------------- */
 
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
       function connect() {
-        if (State.es) { State.es.close(); State.es = null; }
+        if (State.polling) return;
+        State.polling = true;
+        pollLoop();
+      }
+
+      /* Long poll: the request is held open until the table's seq changes (the
+       * server ticks the bots meanwhile) or 25 s pass. Nothing is pushed from a
+       * socket, so a plain HTTP request per update is all the client needs. */
+      async function pollLoop() {
+        if (!State.polling) return;
         try {
-          const es = new EventSource('api/stream');
-          es.addEventListener('state', (e) => {
-            try {
-              const view = JSON.parse(e.data);
-              if (!State.view || view.seq >= State.view.seq) render(view);
-            } catch { /* ignore malformed */ }
-          });
-          es.onopen = () => setConn('Live', true);
-          es.onerror = () => setConn('Reconnecting…', false);
-          State.es = es;
+          const since = State.view ? State.view.seq : 0;
+          const view = await api(`api/poll?since=${since}`);
+          if (view && view.seq >= since) render(view);
+          setConn('Live', true);
         } catch (err) {
-          setConn('Polling', false);
+          if (err.status === 401) {
+            State.polling = false;
+            setConn('Session lost', false);
+            showJoin();
+            return;
+          }
+          setConn('Reconnecting…', false);
+          await sleep(1200);
         }
-        if (State.pollTimer) clearInterval(State.pollTimer);
-        // Polling is also the tick that lets bots move: no server-side timers.
-        State.pollTimer = setInterval(async () => {
-          try { render(await api('api/state')); } catch { /* stay quiet */ }
-        }, 1500);
+        setTimeout(pollLoop, 40);
       }
 
       async function refresh() {

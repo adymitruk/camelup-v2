@@ -1,16 +1,16 @@
 'use strict';
 /* File-based event store — the log is the only truth.
  *
- *   data/tables/<tableId>/events.jsonl   append-only, hash-chained
- *   data/tables/<tableId>/state.json     {seq, hash, byteOffset, lastTs, state}
- *   data/index/tables.json               tableId -> summary
- *   data/index/invites.json              invite code -> record
+ *   data/tables/<tableId>/events/000001-GAME_STARTED-<hash>.json   one file per event
+ *   data/tables/<tableId>/state.json                               {seq, hash, lastTs, state}
+ *   data/index/tables.json                                         tableId -> summary
+ *   data/index/invites.json                                        invite code -> record
  *
- * There is NO in-process cache: every read rehydrates from state.json (a
- * projection up to event X) and then applies only the bytes appended after the
- * recorded offset. Any number of processes can share the directory; appends and
- * index writes are serialised with mkdir-based file locks, and the seq is
- * allocated *inside* the lock from the freshly read log.
+ * No offsets: the sequence number in the filename IS the index. A read takes
+ * state.json (the projection at event X) and applies every event file whose
+ * sequence is greater than X, in filename order. Nothing is cached in the
+ * process, so any number of workers can share the directory; appends take a
+ * per-table mkdir lock and allocate seq from the files present.
  */
 
 const fs = require('fs');
@@ -21,6 +21,7 @@ const rules = require('./rules');
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 5000;
+const SEQ_WIDTH = 6;
 
 function atomicJson(file, value) {
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -67,6 +68,15 @@ function withLock(lockPath, fn) {
   } finally {
     try { fs.rmdirSync(lockPath); } catch { /* ignore */ }
   }
+}
+
+function seqOfFile(name) {
+  const m = /^(\d+)-/.exec(name);
+  return m ? Number(m[1]) : null;
+}
+
+function safeType(type) {
+  return String(type || 'EVENT').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48) || 'EVENT';
 }
 
 class Store {
@@ -187,13 +197,17 @@ class Store {
     return path.join(this.tablesDir, tableId);
   }
 
+  eventsDir(tableId) {
+    return path.join(this.tableDir(tableId), 'events');
+  }
+
   newTableId() {
     return `T-${Date.now().toString(36).toUpperCase().slice(-4)}${crypto.randomInt(100, 999)}`;
   }
 
   createTable(invite) {
     const tableId = this.newTableId();
-    fs.mkdirSync(this.tableDir(tableId), { recursive: true });
+    fs.mkdirSync(this.eventsDir(tableId), { recursive: true });
     this.append(tableId, {
       type: 'TABLE_OPENED',
       payload: { tableId, inviteCode: invite.code, seatCount: Math.min(invite.maxSeats, 4) },
@@ -205,16 +219,28 @@ class Store {
 
   /* ---------------- projection ---------------- */
 
+  eventFiles(tableId, since = 0) {
+    const dir = this.eventsDir(tableId);
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir)
+      .map((name) => ({ name, seq: seqOfFile(name) }))
+      .filter((f) => f.seq !== null && f.seq > since)
+      .sort((a, b) => a.seq - b.seq);
+  }
+
+  lastSeq(tableId) {
+    const files = this.eventFiles(tableId, 0);
+    return files.length ? files[files.length - 1].seq : 0;
+  }
+
   load(tableId) {
     const dir = this.tableDir(tableId);
     if (!fs.existsSync(dir)) return null;
-    const eventsFile = path.join(dir, 'events.jsonl');
     const stateFile = path.join(dir, 'state.json');
 
     let state = rules.createState();
     let seq = 0;
     let hash = '0'.repeat(64);
-    let byteOffset = 0;
     let lastTs = 0;
 
     if (fs.existsSync(stateFile)) {
@@ -224,50 +250,26 @@ class Store {
           state = snap.state;
           seq = snap.seq || 0;
           hash = snap.hash || hash;
-          byteOffset = snap.byteOffset || 0;
           lastTs = snap.lastTs || 0;
         }
       } catch {
-        // A torn snapshot is not fatal: replay from the start instead.
         state = rules.createState();
-        seq = 0; hash = '0'.repeat(64); byteOffset = 0; lastTs = 0;
+        seq = 0; hash = '0'.repeat(64); lastTs = 0;
       }
     }
 
-    if (fs.existsSync(eventsFile)) {
-      const size = fs.statSync(eventsFile).size;
-      if (byteOffset > size) {
-        state = rules.createState();
-        seq = 0; hash = '0'.repeat(64); byteOffset = 0; lastTs = 0;
-      }
-      if (size > byteOffset) {
-        const fd = fs.openSync(eventsFile, 'r');
-        const length = size - byteOffset;
-        const buf = Buffer.alloc(length);
-        fs.readSync(fd, buf, 0, length, byteOffset);
-        fs.closeSync(fd);
-        const text = buf.toString('utf8');
-        let pos = 0;
-        while (pos < text.length) {
-          const nl = text.indexOf('\n', pos);
-          if (nl === -1) break; // partially written line: ignore until it is complete
-          const line = text.slice(pos, nl);
-          pos = nl + 1;
-          if (!line) continue;
-          let rec;
-          try { rec = JSON.parse(line); } catch { continue; }
-          if (rec.seq > seq) {
-            state = rules.apply(state, { type: rec.event.type, payload: rec.event.payload });
-            seq = rec.seq;
-            hash = rec.hash;
-            lastTs = rec.ts;
-          }
-        }
-        byteOffset += Buffer.byteLength(text.slice(0, pos), 'utf8');
-      }
+    for (const file of this.eventFiles(tableId, seq)) {
+      let rec;
+      try { rec = JSON.parse(fs.readFileSync(path.join(this.eventsDir(tableId), file.name), 'utf8')); }
+      catch { continue; }
+      if (!rec || !rec.event || rec.seq <= seq) continue;
+      state = rules.apply(state, { type: rec.event.type, payload: rec.event.payload });
+      seq = rec.seq;
+      hash = rec.hash;
+      lastTs = rec.ts;
     }
 
-    return { state, seq, hash, byteOffset, lastTs };
+    return { state, seq, hash, lastTs };
   }
 
   state(tableId) {
@@ -283,15 +285,11 @@ class Store {
   }
 
   readEvents(tableId, since = 0) {
-    const file = path.join(this.tableDir(tableId), 'events.jsonl');
-    if (!fs.existsSync(file)) return [];
+    const dir = this.eventsDir(tableId);
     const out = [];
-    const text = fs.readFileSync(file, 'utf8');
-    for (const line of text.split('\n')) {
-      if (!line) continue;
-      let rec;
-      try { rec = JSON.parse(line); } catch { continue; }
-      if (rec.seq > since) out.push(rec);
+    for (const file of this.eventFiles(tableId, since)) {
+      try { out.push(JSON.parse(fs.readFileSync(path.join(dir, file.name), 'utf8'))); }
+      catch { /* skip a half-written file */ }
     }
     return out;
   }
@@ -301,6 +299,8 @@ class Store {
   append(tableId, { type, payload, actor }) {
     const dir = this.tableDir(tableId);
     if (!fs.existsSync(dir)) throw new Error(`unknown table ${tableId}`);
+    const events = this.eventsDir(tableId);
+    fs.mkdirSync(events, { recursive: true });
     const lockPath = path.join(dir, '.append.lock');
 
     return withLock(lockPath, () => {
@@ -312,18 +312,16 @@ class Store {
       const body = { seq, ts, actor: actor || 'system', event: { type, payload } };
       const hash = sha256(prevHash + canonical(body));
       const record = { ...body, prev_hash: prevHash, hash };
-      const line = JSON.stringify(record) + '\n';
 
-      const file = path.join(dir, 'events.jsonl');
-      const fd = fs.openSync(file, 'a');
-      fs.writeSync(fd, line);
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
+      const name = `${String(seq).padStart(SEQ_WIDTH, '0')}-${safeType(type)}-${hash.slice(0, 12)}.json`;
+      const file = path.join(events, name);
+      const tmp = `${file}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(record));
+      fs.renameSync(tmp, file);
 
       const nextState = rules.apply(d.state, { type, payload });
-      const byteOffset = fs.statSync(file).size;
       atomicJson(path.join(dir, 'state.json'), {
-        tableId, seq, hash, byteOffset, lastTs: ts, updatedAt: ts, state: nextState
+        tableId, seq, hash, lastTs: ts, updatedAt: ts, state: nextState
       });
       this.saveTableSummary(tableId, nextState, seq);
       return record;

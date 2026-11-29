@@ -169,6 +169,11 @@ function startState() {
 
   const events = store3.readEvents(tableId);
   assert.strictEqual(events.length, 5, 'all five events must be readable');
+  const files = fs.readdirSync(path.join(store3.tableDir(tableId), 'events'))
+    .filter((f) => f.endsWith('.json'));
+  assert.strictEqual(files.length, 5, 'one file per event expected');
+  const nums = files.map((f) => Number(f.slice(0, 6))).sort((a, b) => a - b);
+  assert.deepStrictEqual(nums, [1, 2, 3, 4, 5], 'sequence-prefixed filenames expected');
   let prev = '0'.repeat(64);
   for (const rec of events) {
     assert.strictEqual(rec.prev_hash, prev, 'hash chain broken');
