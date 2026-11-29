@@ -203,7 +203,7 @@
         <button id="btn-sound-toggle" type="button" title="Toggle Sound" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🔊</button>
         <button id="btn-toggle-drawer" type="button" title="Standings & Log" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">📜</button>
         <button id="btn-rules" type="button" title="Rules" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">📖</button>
-        <button id="btn-hud-admin" type="button" title="Admin Console" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🛡️</button>
+        <button id="btn-hud-admin" type="button" title="Admin Console" class="px-2 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-xs font-semibold">🛡️ Admin</button>
       </div>
     </div>
 
@@ -240,9 +240,14 @@
           <button id="outcome-close" type="button" class="px-1.5 py-0.5 rounded-md bg-stone-800 hover:bg-stone-700 text-[10px] text-amber-200">✕</button>
         </div>
         <div id="outcome-lines" class="text-[11px] text-amber-100/90 space-y-1 max-h-48 overflow-y-auto pr-1"></div>
-        <button id="outcome-action-btn" type="button" class="hidden mt-2.5 game-btn w-full py-2 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
-          Open Table for New Round
-        </button>
+        <div class="flex flex-col gap-1.5 mt-2.5">
+          <button id="outcome-action-btn" type="button" class="hidden game-btn w-full py-2 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+            Open Table for New Round
+          </button>
+          <button id="outcome-admin-btn" type="button" class="hidden w-full py-2 rounded-xl font-bold text-xs text-amber-100 bg-stone-800 hover:bg-stone-700 border border-amber-500/35">
+            🛡️ Back to Admin Console
+          </button>
+        </div>
       </div>
 
       <!-- Collapsible Right Side Drawer: Standings + Chronicle (off by default on mobile) -->
@@ -292,7 +297,7 @@
       </div>
 
       <!-- 4 Main Action Buttons -->
-      <div class="desert-panel rounded-2xl p-1.5 sm:p-2 flex flex-wrap items-center justify-center gap-1.5 w-full max-w-3xl">
+      <div id="gameplay-dock" class="desert-panel rounded-2xl p-1.5 sm:p-2 flex flex-wrap items-center justify-center gap-1.5 w-full max-w-3xl">
         <button id="act-roll" type="button" class="game-btn flex-1 min-w-[120px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500 flex items-center justify-center gap-1.5">
           <span>🎲</span> Shake <span class="text-[10px] bg-black/20 px-1.5 py-0.5 rounded">+1🎟</span>
         </button>
@@ -304,6 +309,16 @@
         </button>
         <button id="act-race-bet" type="button" class="game-btn flex-1 min-w-[110px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-purple-500 to-indigo-700 flex items-center justify-center gap-1.5">
           <span>🏆</span> Finish Bet
+        </button>
+      </div>
+
+      <!-- Post-Game Host/Admin Dock (replaces disabled action buttons when race is finished) -->
+      <div id="postgame-dock" class="hidden desert-panel rounded-2xl p-1.5 sm:p-2 flex flex-wrap items-center justify-center gap-2 w-full max-w-xl">
+        <button id="postgame-new-round-btn" type="button" class="hidden game-btn flex-1 min-w-[160px] px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+          🐪 Open Table for New Round
+        </button>
+        <button id="postgame-admin-btn" type="button" class="flex-1 min-w-[150px] px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-amber-100 bg-stone-800 hover:bg-stone-700 border border-amber-400/40">
+          🛡️ Admin Console
         </button>
       </div>
     </div>
@@ -3571,7 +3586,22 @@
       }
 
       function updateActionButtons() {
-        const st = State.view && State.view.state;
+        const view = State.view;
+        const st = view && view.state;
+        const finished = !!(st && st.phase === 'finished');
+        const isHostOrAdmin = !!(view && view.you && (view.you.isHost || view.you.isAdmin));
+        const canNewRound = !!(view && view.you && view.you.isHost && view.tokenActive);
+
+        const gDock = $('gameplay-dock');
+        const pDock = $('postgame-dock');
+        if (gDock && pDock) {
+          const showPost = finished && isHostOrAdmin;
+          gDock.classList.toggle('hidden', showPost);
+          pDock.classList.toggle('hidden', !showPost);
+          const nrBtn = $('postgame-new-round-btn');
+          if (nrBtn) nrBtn.classList.toggle('hidden', !canNewRound);
+        }
+
         const can = !!(st && isMyTurn(st) && !State.busy && !State.animating);
         ['act-roll', 'act-leg-bet', 'act-desert-tile', 'act-race-bet'].forEach((id) => {
           const el = $(id);
@@ -3761,6 +3791,7 @@
         $('outcome-subtitle').textContent = '5 pyramid tickets taken';
         $('outcome-lines').innerHTML = (lines || []).map((l) => `<div>${esc(l)}</div>`).join('');
         $('outcome-action-btn').classList.add('hidden');
+        $('outcome-admin-btn').classList.add('hidden');
         $('outcome-banner').classList.remove('hidden');
         State.outcomeTimeout = setTimeout(() => {
           if (State.view && State.view.state.phase !== 'finished') hideOutcomeBanner();
@@ -3783,6 +3814,8 @@
         $('outcome-lines').innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
 
         const btn = $('outcome-action-btn');
+        const admBtn = $('outcome-admin-btn');
+        const isHostOrAdmin = !!(view.you && (view.you.isHost || view.you.isAdmin));
         if (view.you && view.you.isHost && view.tokenActive) {
           btn.classList.remove('hidden');
           btn.textContent = '🐪 Open Table for New Round';
@@ -3794,6 +3827,12 @@
           };
         } else {
           btn.classList.add('hidden');
+        }
+        if (isHostOrAdmin) {
+          admBtn.classList.remove('hidden');
+          admBtn.onclick = () => openAdmin();
+        } else {
+          admBtn.classList.add('hidden');
         }
         $('outcome-banner').classList.remove('hidden');
       }
@@ -4155,6 +4194,13 @@
         $('base-open-admin-btn').addEventListener('click', openAdmin);
         $('open-admin-from-gate').addEventListener('click', openAdmin);
         $('btn-hud-admin').addEventListener('click', openAdmin);
+        $('postgame-admin-btn').addEventListener('click', openAdmin);
+        $('postgame-new-round-btn').addEventListener('click', async () => {
+          try {
+            hideOutcomeBanner();
+            render(await api('api/reset', { method: 'POST', body: { tableId: State.tableId } }));
+          } catch (err) { showToast(err.message, 'error'); }
+        });
         $('close-admin-btn').addEventListener('click', closeAdmin);
 
         // Lobby peek toggle so you can inspect the 3D characters around the board!

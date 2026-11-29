@@ -1372,7 +1372,22 @@
       }
 
       function updateActionButtons() {
-        const st = State.view && State.view.state;
+        const view = State.view;
+        const st = view && view.state;
+        const finished = !!(st && st.phase === 'finished');
+        const isHostOrAdmin = !!(view && view.you && (view.you.isHost || view.you.isAdmin));
+        const canNewRound = !!(view && view.you && view.you.isHost && view.tokenActive);
+
+        const gDock = $('gameplay-dock');
+        const pDock = $('postgame-dock');
+        if (gDock && pDock) {
+          const showPost = finished && isHostOrAdmin;
+          gDock.classList.toggle('hidden', showPost);
+          pDock.classList.toggle('hidden', !showPost);
+          const nrBtn = $('postgame-new-round-btn');
+          if (nrBtn) nrBtn.classList.toggle('hidden', !canNewRound);
+        }
+
         const can = !!(st && isMyTurn(st) && !State.busy && !State.animating);
         ['act-roll', 'act-leg-bet', 'act-desert-tile', 'act-race-bet'].forEach((id) => {
           const el = $(id);
@@ -1562,6 +1577,7 @@
         $('outcome-subtitle').textContent = '5 pyramid tickets taken';
         $('outcome-lines').innerHTML = (lines || []).map((l) => `<div>${esc(l)}</div>`).join('');
         $('outcome-action-btn').classList.add('hidden');
+        $('outcome-admin-btn').classList.add('hidden');
         $('outcome-banner').classList.remove('hidden');
         State.outcomeTimeout = setTimeout(() => {
           if (State.view && State.view.state.phase !== 'finished') hideOutcomeBanner();
@@ -1584,6 +1600,8 @@
         $('outcome-lines').innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
 
         const btn = $('outcome-action-btn');
+        const admBtn = $('outcome-admin-btn');
+        const isHostOrAdmin = !!(view.you && (view.you.isHost || view.you.isAdmin));
         if (view.you && view.you.isHost && view.tokenActive) {
           btn.classList.remove('hidden');
           btn.textContent = '🐪 Open Table for New Round';
@@ -1595,6 +1613,12 @@
           };
         } else {
           btn.classList.add('hidden');
+        }
+        if (isHostOrAdmin) {
+          admBtn.classList.remove('hidden');
+          admBtn.onclick = () => openAdmin();
+        } else {
+          admBtn.classList.add('hidden');
         }
         $('outcome-banner').classList.remove('hidden');
       }
@@ -1956,6 +1980,13 @@
         $('base-open-admin-btn').addEventListener('click', openAdmin);
         $('open-admin-from-gate').addEventListener('click', openAdmin);
         $('btn-hud-admin').addEventListener('click', openAdmin);
+        $('postgame-admin-btn').addEventListener('click', openAdmin);
+        $('postgame-new-round-btn').addEventListener('click', async () => {
+          try {
+            hideOutcomeBanner();
+            render(await api('api/reset', { method: 'POST', body: { tableId: State.tableId } }));
+          } catch (err) { showToast(err.message, 'error'); }
+        });
         $('close-admin-btn').addEventListener('click', closeAdmin);
 
         // Lobby peek toggle so you can inspect the 3D characters around the board!
