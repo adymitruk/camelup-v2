@@ -1,0 +1,1858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Camel Up v2 — Live Table</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js" crossorigin="anonymous"></script>
+
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Inter', sans-serif; background-color: #1c130a; color: #fef3c7; user-select: none; }
+    .font-display { font-family: 'Cinzel', serif; }
+    #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; touch-action: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .desert-panel {
+      background: linear-gradient(145deg, rgba(35, 22, 12, 0.88), rgba(20, 13, 7, 0.92));
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(245, 185, 86, 0.32);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 228, 168, 0.14);
+    }
+    .game-btn { position: relative; transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45), 0 8px 16px rgba(0, 0, 0, 0.35); }
+    .game-btn:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(1.08); box-shadow: 0 6px 0 rgba(0, 0, 0, 0.45), 0 12px 20px rgba(0, 0, 0, 0.4); }
+    .game-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), 0 4px 8px rgba(0, 0, 0, 0.35); }
+    .game-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.4); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.05); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb { background: rgba(245, 185, 86, 0.35); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(245, 185, 86, 0.6); }
+    @keyframes pulseGlow { 0%,100% { box-shadow: 0 0 12px rgba(245,158,11,.35); } 50% { box-shadow: 0 0 20px rgba(245,158,11,.75); } }
+    .active-turn-glow { animation: pulseGlow 2s infinite; }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-slide-up { animation: slideUp .25s ease-out forwards; }
+    .seat-btn { text-align: left; transition: transform .12s ease, filter .12s ease; }
+    .seat-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.1); }
+    .seat-btn.taken { opacity: .55; }
+    .seat-btn.mine { outline: 2px solid rgba(251,191,36,.9); }
+  </style>
+</head>
+<body>
+
+  <div id="canvas-container"></div>
+  <div id="toast-container" class="fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none w-[92%] max-w-md"></div>
+
+  <!-- ===================== 1. ENTRY / LOBBY ===================== -->
+  <div id="token-gate-overlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-lg p-6 sm:p-8 animate-slide-up relative overflow-hidden max-h-[96vh] overflow-y-auto">
+      <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-600 via-yellow-300 to-amber-600"></div>
+
+      <div class="flex items-center justify-between mb-4">
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+          <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="conn-status">Connecting…</span>
+        </span>
+        <button id="open-admin-from-gate" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition flex items-center gap-1.5 cursor-pointer">
+          <span>🔐</span> Admin
+        </button>
+      </div>
+
+      <div class="text-center mb-5">
+        <div class="text-4xl mb-2">🐪🏜️🎲</div>
+        <h1 class="font-display text-3xl sm:text-4xl font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500">
+          CAMEL UP v2
+        </h1>
+        <p id="gate-subtitle" class="text-xs sm:text-sm text-amber-200/75 mt-1">Live multiplayer table</p>
+      </div>
+
+      <!-- JOIN -->
+      <div id="gate-join-view">
+        <div id="invite-banner" class="hidden mb-4 rounded-xl bg-amber-500/10 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-200/80 flex items-center justify-between gap-2">
+          <span>Table <strong id="invite-label" class="text-amber-200">—</strong></span>
+          <span class="font-mono text-amber-300/80" id="invite-code">—</span>
+        </div>
+
+        <label for="player-name-input" class="block text-xs font-semibold uppercase tracking-wider text-amber-300 mb-2">Your name</label>
+        <input id="player-name-input" type="text" value="Explorer" maxlength="16" autocomplete="off"
+          class="w-full px-4 py-3 mb-4 rounded-xl bg-stone-950/90 border border-amber-500/35 text-amber-100 placeholder-amber-200/30 text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25" />
+
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Pick your seat</span>
+          <span id="seat-availability" class="text-[11px] text-amber-200/60"></span>
+        </div>
+        <div id="seat-grid" class="grid grid-cols-2 gap-2 mb-4"></div>
+
+        <button id="join-btn" type="button" class="game-btn w-full py-3.5 rounded-2xl font-display font-bold text-base tracking-wide text-stone-950 bg-gradient-to-b from-emerald-300 via-emerald-400 to-emerald-500 flex items-center justify-center gap-2">
+          <span>🐪</span> Take a seat
+        </button>
+        <p id="join-error" class="text-xs text-rose-400 mt-2 hidden"></p>
+
+        <div id="paste-invite-wrap" class="mt-4 pt-3 border-t border-amber-500/15 hidden">
+          <label for="paste-invite" class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Have an invite link?</label>
+          <div class="flex gap-2">
+            <input id="paste-invite" type="text" placeholder="Paste the link your host sent" class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
+            <button id="paste-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Open</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LOBBY -->
+      <div id="gate-lobby-view" class="hidden">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Table seats</span>
+          <span id="lobby-status" class="text-[11px] text-amber-200/60"></span>
+        </div>
+        <div id="lobby-seats" class="space-y-2 mb-4"></div>
+
+        <div id="host-controls" class="hidden bg-black/35 rounded-2xl p-4 border border-amber-500/20 mb-3">
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Players at the table</label>
+              <select id="lobby-seat-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Computer players</label>
+              <select id="lobby-ai-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
+            </div>
+          </div>
+          <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+            ▶ Start the race
+          </button>
+          <p id="host-hint" class="text-[11px] text-amber-200/55 mt-2 leading-relaxed">Unfilled seats become computer players when you start.</p>
+        </div>
+
+        <div id="lobby-waiting" class="hidden text-center text-xs text-amber-200/70 bg-black/25 rounded-2xl p-4 mb-3 border border-amber-500/15">
+          Waiting for the host to start the race…
+        </div>
+
+        <div class="pt-3 border-t border-amber-500/15">
+          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Invite friends</label>
+          <div class="flex gap-2">
+            <input id="lobby-invite-link" type="text" readonly class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-[11px] font-mono text-amber-200/80" />
+            <button id="copy-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 2. ADMIN CONSOLE ===================== -->
+  <div id="admin-modal" class="fixed inset-0 z-[70] hidden items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-md">
+    <div class="desert-panel rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-amber-500/25 bg-black/30">
+        <div class="flex items-center gap-3">
+          <span class="text-2xl">🛡️</span>
+          <div>
+            <h2 class="font-display text-lg sm:text-xl font-bold text-amber-200">Host Admin Console</h2>
+            <p class="text-xs text-amber-200/60">Issue invite links &amp; watch the tables</p>
+          </div>
+        </div>
+        <button id="close-admin-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">✕ Close</button>
+      </div>
+
+      <div id="admin-pin-view" class="p-8 flex flex-col items-center justify-center text-center">
+        <div class="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-3xl mb-4">🔑</div>
+        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Admin authentication</h3>
+        <p class="text-xs text-amber-200/65 mb-5 max-w-sm">Enter the server host PIN. It lives on the server (not in this page), and is required to mint invite links.</p>
+        <div class="flex gap-2 w-full max-w-xs">
+          <input id="admin-pin-input" type="password" placeholder="Enter PIN" maxlength="24" autocomplete="off"
+            class="flex-1 px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-center font-mono tracking-widest text-amber-100 focus:outline-none focus:border-amber-400" />
+          <button id="admin-pin-submit" type="button" class="game-btn px-5 py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">Login</button>
+        </div>
+        <p id="admin-pin-error" class="text-xs text-rose-400 mt-2 hidden">Wrong PIN.</p>
+      </div>
+
+      <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
+        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🎟️</span> New invite link</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Label</label>
+              <input id="admin-invite-label" type="text" placeholder="e.g. Friday night" maxlength="40"
+                class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Max seats</label>
+              <select id="admin-invite-seats" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
+                <option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Expires</label>
+              <select id="admin-invite-ttl" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
+                <option value="12">12 hours</option>
+                <option value="24" selected>24 hours</option>
+                <option value="168">7 days</option>
+                <option value="0">Never</option>
+              </select>
+            </div>
+            <div class="flex items-end">
+              <button id="issue-invite-btn" type="button" class="game-btn w-full py-2.5 px-4 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">+ Create link</button>
+            </div>
+          </div>
+          <div id="new-invite-box" class="hidden mt-3 rounded-xl bg-emerald-500/10 border border-emerald-400/30 p-3">
+            <div class="text-[11px] uppercase tracking-wider text-emerald-300 mb-1">Share this link</div>
+            <div class="flex gap-2">
+              <input id="new-invite-url" type="text" readonly class="flex-1 px-3 py-2 rounded-lg bg-stone-950 border border-emerald-500/30 text-[11px] font-mono text-emerald-100" />
+              <button id="copy-new-invite" type="button" class="px-3 py-2 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-100 text-xs font-semibold">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/20">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2">
+            <span>📋</span> Invites <span id="invite-count-badge" class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-200">0</span>
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead><tr class="border-b border-amber-500/20 text-amber-300/80 uppercase tracking-wider">
+                <th class="py-2 pr-3">Code</th><th class="py-2 pr-3">Label</th><th class="py-2 pr-3">Table</th><th class="py-2 text-right">Actions</th>
+              </tr></thead>
+              <tbody id="admin-invites-tbody" class="divide-y divide-amber-500/10"></tbody>
+            </table>
+          </div>
+          <div id="admin-invites-empty" class="text-center py-6 text-xs text-amber-200/50 hidden">No invites yet.</div>
+        </div>
+
+        <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How it works</h4>
+          <ul class="text-[11px] text-amber-200/70 space-y-1 list-disc list-inside">
+            <li>The first person to open an invite link becomes the host and sets seats + computer players.</li>
+            <li>Everyone else opens the same link, picks a free seat and a name.</li>
+            <li>The server owns the dice, the rules and the event log; the browser only sends actions.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<!-- ===================================================================== -->
+  <!-- 3. IN-GAME HUD (HIDDEN UNTIL TOKEN IS VERIFIED)                       -->
+  <!-- ===================================================================== -->
+  <div id="game-hud" class="fixed inset-0 z-20 pointer-events-none hidden flex-col justify-between p-2.5 sm:p-4">
+    <!-- TOP BAR -->
+    <div class="flex flex-wrap items-start justify-between gap-2 pointer-events-auto">
+      <!-- Left: Brand, Leg Info & WASM Badge -->
+      <div class="desert-panel rounded-2xl px-3.5 py-2 flex items-center gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-display font-bold text-sm sm:text-base text-amber-300 tracking-wide">CAMEL UP v2</span>
+            <span id="wasm-hud-badge" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">LIVE</span>
+          </div>
+          <div class="flex items-center gap-2 text-[11px] text-amber-200/80 mt-0.5">
+            <span>Leg <strong id="hud-leg-num" class="text-amber-300">1</strong></span>
+            <span>•</span>
+            <span>Dice left: <strong id="hud-dice-left" class="text-amber-300">5</strong>/5</span>
+          </div>
+        </div>
+        <div id="hud-dice-pills" class="hidden sm:flex items-center gap-1 pl-2 border-l border-amber-500/20"></div>
+      </div>
+
+      <!-- Center: Players Strip -->
+      <div id="hud-players-strip" class="desert-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2 overflow-x-auto max-w-full"></div>
+
+      <!-- Right: Controls -->
+      <div class="desert-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5">
+        <button id="btn-cam-reset" type="button" title="Reset Camera" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">🎥</button>
+        <button id="btn-sound-toggle" type="button" title="Toggle Sound" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">🔊</button>
+        <button id="btn-rules" type="button" title="Camel Up v2 Rules" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">📖</button>
+        <button id="btn-hud-admin" type="button" title="Admin Console" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">🛡️</button>
+      </div>
+    </div>
+
+    <!-- MIDDLE: Standings & Chronicle -->
+    <div class="flex justify-between items-center my-auto pointer-events-none">
+      <div class="desert-panel rounded-2xl p-2.5 pointer-events-auto hidden md:block w-44">
+        <div class="text-[10px] uppercase tracking-wider text-amber-300/80 font-bold mb-1.5 flex justify-between">
+          <span>Race Standings</span>
+          <span>Pos</span>
+        </div>
+        <div id="hud-standings" class="space-y-1 text-xs"></div>
+      </div>
+
+      <div class="desert-panel rounded-2xl p-2.5 pointer-events-auto hidden lg:flex flex-col w-60 max-h-52">
+        <div class="text-[10px] uppercase tracking-wider text-amber-300/80 font-bold mb-1.5">Desert Chronicle</div>
+        <div id="hud-log" class="flex-1 overflow-y-auto space-y-1 text-[11px] text-amber-100/85 pr-1"></div>
+      </div>
+    </div>
+
+    <!-- BOTTOM ACTION DOCK -->
+    <div class="flex flex-col items-center gap-2 pointer-events-auto">
+      <div id="turn-banner" class="px-4 py-1 rounded-full desert-panel text-xs font-semibold text-amber-200 flex items-center gap-2">
+        <span id="turn-indicator-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="turn-banner-text">Waiting to start...</span>
+      </div>
+
+      <div class="desert-panel rounded-2xl p-2 sm:p-2.5 flex flex-wrap items-center justify-center gap-2 w-full max-w-3xl">
+        <button id="act-roll" type="button" class="game-btn flex-1 min-w-[130px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500 flex items-center justify-center gap-1.5">
+          <span>🎲</span> Shake Pyramid <span class="text-[10px] bg-black/20 px-1.5 py-0.5 rounded-md">+1💰</span>
+        </button>
+
+        <button id="act-leg-bet" type="button" class="game-btn flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-sky-500 to-blue-700 flex items-center justify-center gap-1.5">
+          <span>🎟️</span> Leg Bet
+        </button>
+
+        <button id="act-desert-tile" type="button" class="game-btn flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-emerald-500 to-teal-700 flex items-center justify-center gap-1.5">
+          <span>🌴</span> Oasis / Mirage
+        </button>
+
+        <button id="act-race-bet" type="button" class="game-btn flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-purple-500 to-indigo-700 flex items-center justify-center gap-1.5">
+          <span>🏆</span> Overall Bet
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 4. INTERACTIVE ACTION SUB-MODALS (LEG BET / DESERT TILE / RACE BET)   -->
+  <!-- ===================================================================== -->
+  <div id="action-modal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+    <div class="desert-panel rounded-3xl w-full max-w-md p-5 animate-slide-up">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="action-modal-title" class="font-display text-lg font-bold text-amber-200">Action</h3>
+        <button id="close-action-modal" type="button" class="px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-xs text-amber-200">✕</button>
+      </div>
+      <div id="action-modal-body" class="space-y-3"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 5. LEG SUMMARY / GAME OVER MODAL                                      -->
+  <!-- ===================================================================== -->
+  <div id="summary-modal" class="fixed inset-0 z-[60] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-lg p-6 text-center animate-slide-up">
+      <div id="summary-icon" class="text-5xl mb-2">🏆</div>
+      <h2 id="summary-title" class="font-display text-2xl font-extrabold text-amber-300 mb-1">Leg Complete!</h2>
+      <p id="summary-subtitle" class="text-xs text-amber-200/75 mb-4"></p>
+      <div id="summary-details" class="bg-black/35 rounded-2xl p-4 text-left text-xs space-y-2 max-h-60 overflow-y-auto mb-5 border border-amber-500/20"></div>
+      <button id="summary-continue-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+        Continue
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 6. RULES MODAL                                                        -->
+  <!-- ===================================================================== -->
+  <div id="rules-modal" class="fixed inset-0 z-[65] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-amber-500/20">
+        <h3 class="font-display text-lg font-bold text-amber-300">📖 Camel Up v2 Rules</h3>
+        <button id="close-rules-btn" type="button" class="px-2.5 py-1 rounded-lg bg-stone-800 text-xs text-amber-200">✕</button>
+      </div>
+      <div class="p-5 overflow-y-auto text-xs text-amber-100/85 space-y-3 leading-relaxed">
+        <p><strong class="text-amber-300">Goal:</strong> Earn the most Egyptian Pounds (💰) by betting on racing camels across legs and the overall race.</p>
+        <p><strong class="text-amber-300">Camels &amp; Stacking:</strong> 5 racing camels (Blue, Green, Yellow, Purple, Red) run <em>clockwise</em> around the 16-space track. When a camel moves, it carries every camel stacked on top of it and ALWAYS lands ON TOP of camels on its destination space.</p>
+        <p><strong class="text-amber-300">v2 Crazy Camels (Black &amp; White):</strong> Run <em>counter-clockwise</em>! One grey die in the pyramid moves either Black or White (1–3 spaces). If racing camels are riding on a crazy camel, they get carried backward!</p>
+        <p><strong class="text-amber-300">On Your Turn (Pick 1 Action):</strong></p>
+        <ul class="list-disc list-inside space-y-1 pl-1">
+          <li><strong>Shake Pyramid (+1💰):</strong> Roll a random die from the pyramid. A leg ends after 5 of the 6 dice have been rolled.</li>
+          <li><strong>Leg Bet:</strong> Take the top betting tile (5, 3, 2, or 2💰) for a racing camel. At leg end: 1st pays tile value, 2nd pays +1💰, 3rd–5th costs -1💰 (settled by the server).</li>
+          <li><strong>Oasis (+1) / Mirage (-1):</strong> Place your desert tile on an empty, non-adjacent space (spaces 2–16). Earn +1💰 whenever a camel lands on it! Oasis pushes +1 space forward; Mirage pushes -1 space backward. Moving camels always land on top of any stack.</li>
+          <li><strong>Overall Race Bet:</strong> Secretly bet on the final Race Winner or Race Loser. Correct bets pay 8, 5, 3, 2, 1💰 in order placed; wrong bets cost -1💰.</li>
+        </ul>
+        <p><strong class="text-amber-300">3D Controls:</strong> Drag with mouse or finger to orbit the desert track. Scroll or pinch to zoom.</p>
+      </div>
+    </div>
+  </div>
+
+  
+
+  <script>
+    (() => {
+      'use strict';
+
+      /* ===================================================================
+         UI HELPERS
+         =================================================================== */
+      const $ = (id) => document.getElementById(id);
+
+      function esc(str) {
+        return String(str == null ? '' : str).replace(/[&<>"']/g, (c) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+      }
+
+      function showToast(message, type = 'info') {
+        const container = $('toast-container');
+        if (!container) return;
+        const colors = {
+          info: 'border-amber-400/40 text-amber-100',
+          success: 'border-emerald-400/50 text-emerald-200',
+          error: 'border-rose-400/50 text-rose-200'
+        };
+        const icons = { info: '✨', success: '✅', error: '⚠️' };
+        const el = document.createElement('div');
+        el.className = `desert-panel rounded-2xl px-4 py-2.5 text-xs font-semibold flex items-center gap-2 animate-slide-up border ${colors[type] || colors.info}`;
+        el.innerHTML = `<span>${icons[type] || '✨'}</span><span>${esc(message)}</span>`;
+        container.appendChild(el);
+        setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .25s ease'; setTimeout(() => el.remove(), 260); }, 3000);
+      }
+
+      async function copyText(text, label = 'Copied') {
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast(`${label} to clipboard!`, 'success');
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand('copy'); showToast(`${label} to clipboard!`, 'success'); }
+          catch { showToast('Could not copy — select the text manually.', 'error'); }
+          document.body.removeChild(ta);
+        }
+      }
+
+      const CAMELS = [
+        { id: 'blue', name: 'Blue', css: '#3b82f6', crazy: false },
+        { id: 'green', name: 'Green', css: '#22c55e', crazy: false },
+        { id: 'yellow', name: 'Yellow', css: '#facc15', crazy: false },
+        { id: 'purple', name: 'Purple', css: '#a855f7', crazy: false },
+        { id: 'red', name: 'Red', css: '#ef4444', crazy: false },
+        { id: 'black', name: 'Black', css: '#374151', crazy: true },
+        { id: 'white', name: 'White', css: '#e5e7eb', crazy: true }
+      ];
+      const RACING_IDS = ['blue', 'green', 'yellow', 'purple', 'red'];
+      const camelOf = (id) => CAMELS.find((c) => c.id === id) || CAMELS[0];
+      const SEAT_ICONS = ['🧭', '🦅', '🐍', '⚱️', '👑', '🏺', '🔥', '🌙'];
+
+      /* ===================================================================
+         SECTION 3: PROCEDURAL SOUND EFFECTS (TONE.JS)
+         =================================================================== */
+      const SoundFX = {
+        enabled: true,
+        synth: null,
+
+        ensureSynth() {
+          if (!this.enabled || typeof Tone === 'undefined') return null;
+          try {
+            if (Tone.context.state !== 'running') Tone.start();
+            if (!this.synth) {
+              this.synth = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: 'triangle' },
+                envelope: { attack: 0.01, decay: 0.14, sustain: 0.05, release: 0.25 }
+              }).toDestination();
+              this.synth.volume.value = -10;
+            }
+            return this.synth;
+          } catch {
+            return null;
+          }
+        },
+
+        playDice() {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const now = Tone.now();
+          s.triggerAttackRelease('C4', '32n', now);
+          s.triggerAttackRelease('E4', '32n', now + 0.06);
+          s.triggerAttackRelease('G4', '16n', now + 0.12);
+        },
+
+        playHop(steps = 1) {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const notes = ['D4', 'F4', 'A4'];
+          const now = Tone.now();
+          for (let i = 0; i < Math.min(steps, 3); i++) {
+            s.triggerAttackRelease(notes[i], '16n', now + i * 0.1);
+          }
+        },
+
+        playCoin() {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const now = Tone.now();
+          s.triggerAttackRelease('B5', '32n', now);
+          s.triggerAttackRelease('E6', '16n', now + 0.07);
+        },
+
+        playFanfare() {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const now = Tone.now();
+          s.triggerAttackRelease(['C4', 'E4', 'G4'], '8n', now);
+          s.triggerAttackRelease(['E4', 'G4', 'C5'], '4n', now + 0.18);
+        }
+      };
+
+
+      /* ===================================================================
+         SECTION 5: 3D THREE.JS DESERT ARENA & ARTICULATED CAMELS
+         =================================================================== */
+      const CAMEL_DEFS = [
+        { id: 'blue',   name: 'Blue',   hex: 0x2563eb, css: '#3b82f6', crazy: false },
+        { id: 'green',  name: 'Green',  hex: 0x16a34a, css: '#22c55e', crazy: false },
+        { id: 'yellow', name: 'Yellow', hex: 0xeab308, css: '#facc15', crazy: false },
+        { id: 'purple', name: 'Purple', hex: 0x9333ea, css: '#a855f7', crazy: false },
+        { id: 'red',    name: 'Red',    hex: 0xdc2626, css: '#ef4444', crazy: false },
+        { id: 'black',  name: 'Black',  hex: 0x1f2937, css: '#374151', crazy: true  },
+        { id: 'white',  name: 'White',  hex: 0xf3f4f6, css: '#e5e7eb', crazy: true  }
+      ];
+
+      const Scene3D = {
+        ready: false,
+        scene: null,
+        camera: null,
+        renderer: null,
+        camelMeshes: {},
+        camelTargets: {},
+        tileMeshes: {},
+        rolledDiceMeshes: [],
+        palms: [],
+        pyramidGroup: null,
+        flyingDie: null,
+        spaceCoords: [],
+        orbit: {
+          theta: 0.65,
+          phi: 0.92,
+          radius: 21,
+          autoRotate: true,
+          dragging: false,
+          lastX: 0,
+          lastY: 0,
+          pinchDist: 0
+        },
+
+        init() {
+          try {
+            if (typeof THREE === 'undefined') return;
+            const container = document.getElementById('canvas-container');
+            this.scene = new THREE.Scene();
+            this.scene.background = new THREE.Color(0x1f140b);
+            this.scene.fog = new THREE.FogExp2(0x2a1b0e, 0.014);
+
+            this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 160);
+            if (window.innerWidth < 640) { this.orbit.radius = 27; this.orbit.phi = 0.86; }
+            this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+            this.renderer.shadowMap.enabled = true;
+            this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(this.renderer.domElement);
+
+            // Golden-hour desert lighting
+            const hemi = new THREE.HemisphereLight(0xffe7b8, 0x5c3a1e, 0.85);
+            this.scene.add(hemi);
+
+            const sun = new THREE.DirectionalLight(0xffd28a, 1.35);
+            sun.position.set(16, 26, 14);
+            sun.castShadow = true;
+            sun.shadow.mapSize.width = 2048;
+            sun.shadow.mapSize.height = 2048;
+            sun.shadow.camera.near = 5;
+            sun.shadow.camera.far = 70;
+            const d = 16;
+            sun.shadow.camera.left = -d;
+            sun.shadow.camera.right = d;
+            sun.shadow.camera.top = d;
+            sun.shadow.camera.bottom = -d;
+            this.scene.add(sun);
+
+            const rim = new THREE.DirectionalLight(0x60a5fa, 0.35);
+            rim.position.set(-14, 10, -16);
+            this.scene.add(rim);
+
+            this.buildDesertGround();
+            this.buildTrackSpaces();
+            this.buildPyramid();
+            this.buildPalms();
+            this.buildCamels();
+            this.bindControls();
+            this.updateCameraPos();
+
+            window.addEventListener('resize', () => this.onResize());
+            this.ready = true;
+          } catch (err) {
+            console.warn('3D scene initialization failed:', err);
+          }
+        },
+
+        buildDesertGround() {
+          const groundGeo = new THREE.PlaneGeometry(110, 110, 28, 28);
+          const pos = groundGeo.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i);
+            const y = pos.getY(i);
+            const dist = Math.hypot(x, y);
+            if (dist > 11.5) {
+              const dune = Math.sin(x * 0.18) * Math.cos(y * 0.16) * 1.15 + Math.sin((x + y) * 0.08) * 0.6;
+              pos.setZ(i, dune * Math.min(1, (dist - 11.5) / 8));
+            }
+          }
+          groundGeo.computeVertexNormals();
+          const groundMat = new THREE.MeshStandardMaterial({ color: 0xd29c59, roughness: 0.92, metalness: 0.02 });
+          const ground = new THREE.Mesh(groundGeo, groundMat);
+          ground.rotation.x = -Math.PI / 2;
+          ground.position.y = -0.15;
+          ground.receiveShadow = true;
+          this.scene.add(ground);
+
+          // Inner board pedestal
+          const board = new THREE.Mesh(
+            new THREE.CylinderGeometry(10.6, 11.2, 0.3, 48),
+            new THREE.MeshStandardMaterial({ color: 0xb97c3e, roughness: 0.85 })
+          );
+          board.position.y = -0.1;
+          board.receiveShadow = true;
+          this.scene.add(board);
+        },
+
+        buildTrackSpaces() {
+          const radius = 7.4;
+          for (let i = 0; i < 16; i++) {
+            const angle = (i / 16) * Math.PI * 2 - Math.PI / 2;
+            const x = Math.cos(angle) * radius;
+            const z = Math.sin(angle) * radius;
+            // Clockwise tangent direction
+            const heading = -angle;
+            this.spaceCoords.push({ x, z, angle, heading });
+
+            // Sandstone tile with space number canvas texture
+            const c = document.createElement('canvas');
+            c.width = 128; c.height = 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = i === 0 ? '#f59e0b' : (i === 15 ? '#b45309' : (i % 2 === 0 ? '#e7c188' : '#d8ae70'));
+            ctx.fillRect(0, 0, 128, 128);
+            ctx.strokeStyle = '#78350f';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(4, 4, 120, 120);
+            ctx.fillStyle = i === 0 || i === 15 ? '#ffffff' : '#451a03';
+            ctx.font = 'bold 48px Cinzel, serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(i + 1), 64, 66);
+
+            const tex = new THREE.CanvasTexture(c);
+            const tile = new THREE.Mesh(
+              new THREE.BoxGeometry(2.15, 0.24, 2.15),
+              new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 })
+            );
+            tile.position.set(x, 0.08, z);
+            tile.rotation.y = -angle;
+            tile.receiveShadow = true;
+            tile.castShadow = true;
+            this.scene.add(tile);
+          }
+
+          // Finish line arch between space 16 and 1
+          const finishAngle = (-0.5 / 16) * Math.PI * 2 - Math.PI / 2;
+          const archGroup = new THREE.Group();
+          const pillarMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 });
+          const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.2, 10), pillarMat);
+          p1.position.set(0, 1.6, -1.25);
+          const p2 = p1.clone();
+          p2.position.z = 1.25;
+          const banner = new THREE.Mesh(
+            new THREE.BoxGeometry(0.18, 0.45, 2.8),
+            new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.3 })
+          );
+          banner.position.set(0, 3.05, 0);
+          archGroup.add(p1, p2, banner);
+          archGroup.position.set(Math.cos(finishAngle) * radius, 0, Math.sin(finishAngle) * radius);
+          archGroup.rotation.y = -finishAngle + Math.PI / 2;
+          this.scene.add(archGroup);
+        },
+
+        buildPyramid() {
+          this.pyramidGroup = new THREE.Group();
+          const mat = new THREE.MeshStandardMaterial({ color: 0xd9a05b, roughness: 0.72, metalness: 0.05 });
+          const tiers = [
+            { size: 4.4, h: 0.65, y: 0.35 },
+            { size: 3.4, h: 0.65, y: 1.0 },
+            { size: 2.4, h: 0.65, y: 1.65 },
+            { size: 1.4, h: 0.65, y: 2.3 }
+          ];
+          tiers.forEach(t => {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(t.size, t.h, t.size), mat);
+            m.position.y = t.y;
+            m.castShadow = true;
+            m.receiveShadow = true;
+            this.pyramidGroup.add(m);
+          });
+          // Golden capstone
+          const cap = new THREE.Mesh(
+            new THREE.ConeGeometry(0.85, 0.95, 4),
+            new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.28, metalness: 0.65 })
+          );
+          cap.position.y = 3.08;
+          cap.rotation.y = Math.PI / 4;
+          cap.castShadow = true;
+          this.pyramidGroup.add(cap);
+          this.scene.add(this.pyramidGroup);
+
+          // Dice staging rug near pyramid
+          const rug = new THREE.Mesh(
+            new THREE.BoxGeometry(4.4, 0.08, 1.1),
+            new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.9 })
+          );
+          rug.position.set(1.2, 0.08, 3.3);
+          rug.receiveShadow = true;
+          this.scene.add(rug);
+        },
+
+        buildPalms() {
+          const spots = [
+            [-11, -8], [12, -7], [-12, 9], [11, 10], [0, -13], [14, 1], [-14, 0]
+          ];
+          const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+          const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7d32, roughness: 0.75 });
+          spots.forEach(([x, z], idx) => {
+            const g = new THREE.Group();
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 4.2, 8), trunkMat);
+            trunk.position.y = 2.1;
+            trunk.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.08;
+            trunk.castShadow = true;
+            g.add(trunk);
+
+            const crown = new THREE.Group();
+            crown.position.set(trunk.rotation.z * -2, 4.15, 0);
+            for (let f = 0; f < 6; f++) {
+              const frond = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.2, 5), leafMat);
+              frond.rotation.z = Math.PI / 2.4;
+              frond.rotation.y = (f / 6) * Math.PI * 2;
+              frond.position.set(Math.cos(frond.rotation.y) * 0.85, -0.1, -Math.sin(frond.rotation.y) * 0.85);
+              frond.castShadow = true;
+              crown.add(frond);
+            }
+            g.add(crown);
+            g.position.set(x, -0.1, z);
+            this.scene.add(g);
+            this.palms.push({ crown, phase: idx * 1.1 });
+          });
+        },
+
+        createCamelMesh(def) {
+          const group = new THREE.Group();
+          const bodyMat = new THREE.MeshStandardMaterial({ color: def.hex, roughness: 0.45, metalness: 0.1 });
+          const saddleMat = new THREE.MeshStandardMaterial({
+            color: def.crazy ? 0xf59e0b : 0xfef3c7,
+            roughness: 0.6
+          });
+
+          // Torso
+          const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.44, 1.12), bodyMat);
+          torso.position.y = 0.56;
+          torso.castShadow = true;
+          group.add(torso);
+
+          // Hump
+          const hump = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.52), bodyMat);
+          hump.position.set(0, 0.86, -0.05);
+          hump.castShadow = true;
+          group.add(hump);
+
+          // Decorative saddle blanket
+          const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.14, 0.56), saddleMat);
+          saddle.position.set(0, 0.72, -0.05);
+          group.add(saddle);
+
+          // Neck & Head (facing +Z local)
+          const neck = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.52, 0.24), bodyMat);
+          neck.position.set(0, 0.88, 0.55);
+          neck.rotation.x = 0.25;
+          neck.castShadow = true;
+          group.add(neck);
+
+          const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.42), bodyMat);
+          head.position.set(0, 1.14, 0.74);
+          head.castShadow = true;
+          group.add(head);
+
+          // 4 Legs
+          const legGeo = new THREE.BoxGeometry(0.14, 0.44, 0.14);
+          [[-0.22, 0.36], [0.22, 0.36], [-0.22, -0.36], [0.22, -0.36]].forEach(([lx, lz]) => {
+            const leg = new THREE.Mesh(legGeo, bodyMat);
+            leg.position.set(lx, 0.22, lz);
+            leg.castShadow = true;
+            group.add(leg);
+          });
+
+          return group;
+        },
+
+        buildCamels() {
+          CAMEL_DEFS.forEach((def, idx) => {
+            const mesh = this.createCamelMesh(def);
+            const sp = this.spaceCoords[idx % 16];
+            mesh.position.set(sp.x, 0.22, sp.z);
+            this.scene.add(mesh);
+            this.camelMeshes[def.id] = mesh;
+            this.camelTargets[def.id] = {
+              x: sp.x, y: 0.22, z: sp.z, rotY: sp.heading + (def.crazy ? Math.PI : 0)
+            };
+          });
+        },
+
+        syncCamels(stacks, instant = false) {
+          if (!this.ready) return;
+          for (let s = 0; s < 16; s++) {
+            const sp = this.spaceCoords[s];
+            const stack = stacks[s] || [];
+            stack.forEach((camelId, heightIdx) => {
+              const def = CAMEL_DEFS.find(c => c.id === camelId);
+              const target = {
+                x: sp.x,
+                y: 0.22 + heightIdx * 0.96,
+                z: sp.z,
+                rotY: sp.heading + (def && def.crazy ? Math.PI : 0)
+              };
+              this.camelTargets[camelId] = target;
+              const mesh = this.camelMeshes[camelId];
+              if (mesh && instant) {
+                mesh.position.set(target.x, target.y, target.z);
+                mesh.rotation.y = target.rotY;
+              }
+            });
+          }
+        },
+
+        syncDesertTiles(desertTiles) {
+          if (!this.ready) return;
+          Object.values(this.tileMeshes).forEach(m => this.scene.remove(m));
+          this.tileMeshes = {};
+
+          Object.entries(desertTiles || {}).forEach(([spaceKey, tile]) => {
+            const s = parseInt(spaceKey, 10);
+            const sp = this.spaceCoords[s];
+            if (!sp) return;
+            const isOasis = tile.type === 'oasis';
+            const group = new THREE.Group();
+            const plate = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.82, 0.88, 0.14, 18),
+              new THREE.MeshStandardMaterial({
+                color: isOasis ? 0x10b981 : 0xe11d48,
+                emissive: isOasis ? 0x064e3b : 0x4c0519,
+                roughness: 0.4
+              })
+            );
+            plate.position.y = 0.24;
+            group.add(plate);
+            group.position.set(sp.x, 0, sp.z);
+            this.scene.add(group);
+            this.tileMeshes[s] = group;
+          });
+        },
+
+        triggerDieRollVisual(colorHex, value, slotIndex) {
+          if (!this.ready) return;
+          const c = document.createElement('canvas');
+          c.width = 64; c.height = 64;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#' + colorHex.toString(16).padStart(6, '0');
+          ctx.fillRect(0, 0, 64, 64);
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(2, 2, 60, 60);
+          ctx.fillStyle = (colorHex === 0xf3f4f6 || colorHex === 0xeab308) ? '#111827' : '#ffffff';
+          ctx.font = 'bold 38px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(value), 32, 34);
+
+          const tex = new THREE.CanvasTexture(c);
+          const die = new THREE.Mesh(
+            new THREE.BoxGeometry(0.62, 0.62, 0.62),
+            new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 })
+          );
+          die.castShadow = true;
+          die.position.set(0, 3.6, 0);
+          this.scene.add(die);
+          this.rolledDiceMeshes.push(die);
+
+          const slotX = -0.4 + slotIndex * 0.8;
+          this.flyingDie = {
+            mesh: die,
+            t: 0,
+            target: new THREE.Vector3(slotX, 0.48, 3.3)
+          };
+        },
+
+        clearRolledDice() {
+          if (!this.ready) return;
+          this.rolledDiceMeshes.forEach(m => this.scene.remove(m));
+          this.rolledDiceMeshes = [];
+          this.flyingDie = null;
+        },
+
+        syncRolledDice(rolledDiceHistory) {
+          if (!this.ready) return;
+          this.clearRolledDice();
+          (rolledDiceHistory || []).forEach((d, idx) => {
+            const c = document.createElement('canvas');
+            c.width = 64; c.height = 64;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#' + d.colorHex.toString(16).padStart(6, '0');
+            ctx.fillRect(0, 0, 64, 64);
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(2, 2, 60, 60);
+            ctx.fillStyle = (d.colorHex === 0xf3f4f6 || d.colorHex === 0xeab308) ? '#111827' : '#ffffff';
+            ctx.font = 'bold 38px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(d.value), 32, 34);
+
+            const tex = new THREE.CanvasTexture(c);
+            const die = new THREE.Mesh(
+              new THREE.BoxGeometry(0.62, 0.62, 0.62),
+              new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 })
+            );
+            die.castShadow = true;
+            die.position.set(-0.4 + idx * 0.8, 0.48, 3.3);
+            this.scene.add(die);
+            this.rolledDiceMeshes.push(die);
+          });
+        },
+
+        updateCameraPos() {
+          if (!this.camera) return;
+          const { theta, phi, radius } = this.orbit;
+          this.camera.position.set(
+            radius * Math.sin(phi) * Math.sin(theta),
+            radius * Math.cos(phi),
+            radius * Math.sin(phi) * Math.cos(theta)
+          );
+          this.camera.lookAt(0, 0.8, 0);
+        },
+
+        resetCamera() {
+          this.orbit.theta = 0.65;
+          this.orbit.phi = 0.92;
+          this.orbit.radius = window.innerWidth < 640 ? 27 : 21;
+          this.updateCameraPos();
+        },
+
+        bindControls() {
+          const dom = this.renderer.domElement;
+          dom.addEventListener('mousedown', e => {
+            this.orbit.dragging = true;
+            this.orbit.autoRotate = false;
+            this.orbit.lastX = e.clientX;
+            this.orbit.lastY = e.clientY;
+          });
+          window.addEventListener('mouseup', () => { this.orbit.dragging = false; });
+          window.addEventListener('mousemove', e => {
+            if (!this.orbit.dragging) return;
+            const dx = e.clientX - this.orbit.lastX;
+            const dy = e.clientY - this.orbit.lastY;
+            this.orbit.lastX = e.clientX;
+            this.orbit.lastY = e.clientY;
+            this.orbit.theta -= dx * 0.0065;
+            this.orbit.phi = Math.max(0.32, Math.min(1.38, this.orbit.phi - dy * 0.0055));
+            this.updateCameraPos();
+          });
+          dom.addEventListener('wheel', e => {
+            e.preventDefault();
+            this.orbit.radius = Math.max(11, Math.min(34, this.orbit.radius + e.deltaY * 0.015));
+            this.updateCameraPos();
+          }, { passive: false });
+
+          // Touch orbit & pinch zoom
+          dom.addEventListener('touchstart', e => {
+            this.orbit.autoRotate = false;
+            if (e.touches.length === 1) {
+              this.orbit.dragging = true;
+              this.orbit.lastX = e.touches[0].clientX;
+              this.orbit.lastY = e.touches[0].clientY;
+            } else if (e.touches.length === 2) {
+              this.orbit.dragging = false;
+              this.orbit.pinchDist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+              );
+            }
+          }, { passive: true });
+          dom.addEventListener('touchmove', e => {
+            if (e.touches.length === 1 && this.orbit.dragging) {
+              const dx = e.touches[0].clientX - this.orbit.lastX;
+              const dy = e.touches[0].clientY - this.orbit.lastY;
+              this.orbit.lastX = e.touches[0].clientX;
+              this.orbit.lastY = e.touches[0].clientY;
+              this.orbit.theta -= dx * 0.007;
+              this.orbit.phi = Math.max(0.32, Math.min(1.38, this.orbit.phi - dy * 0.006));
+              this.updateCameraPos();
+            } else if (e.touches.length === 2) {
+              const dist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+              );
+              this.orbit.radius = Math.max(11, Math.min(34, this.orbit.radius - (dist - this.orbit.pinchDist) * 0.04));
+              this.orbit.pinchDist = dist;
+              this.updateCameraPos();
+            }
+          }, { passive: true });
+          dom.addEventListener('touchend', () => { this.orbit.dragging = false; });
+        },
+
+        onResize() {
+          if (!this.camera || !this.renderer) return;
+          this.camera.aspect = window.innerWidth / window.innerHeight;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(window.innerWidth, window.innerHeight);
+        },
+
+        tick(timeSec) {
+          if (!this.ready) return;
+          if (this.orbit.autoRotate) {
+            this.orbit.theta += 0.0022;
+            this.updateCameraPos();
+          }
+
+          // Sway palm crowns gently
+          this.palms.forEach(p => {
+            p.crown.rotation.z = Math.sin(timeSec * 1.4 + p.phase) * 0.06;
+          });
+
+          // Smooth camel interpolation
+          Object.keys(this.camelMeshes).forEach(id => {
+            const m = this.camelMeshes[id];
+            const t = this.camelTargets[id];
+            if (!t) return;
+            m.position.x += (t.x - m.position.x) * 0.14;
+            m.position.y += (t.y - m.position.y) * 0.16;
+            m.position.z += (t.z - m.position.z) * 0.14;
+            let diff = t.rotY - m.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            m.rotation.y += diff * 0.14;
+          });
+
+          // Flying die arc
+          if (this.flyingDie) {
+            this.flyingDie.t = Math.min(1, this.flyingDie.t + 0.05);
+            const u = this.flyingDie.t;
+            const m = this.flyingDie.mesh;
+            m.position.x = THREE.MathUtils.lerp(0, this.flyingDie.target.x, u);
+            m.position.z = THREE.MathUtils.lerp(0, this.flyingDie.target.z, u);
+            m.position.y = THREE.MathUtils.lerp(3.6, this.flyingDie.target.y, u) + Math.sin(u * Math.PI) * 1.6;
+            m.rotation.x = (1 - u) * Math.PI * 3;
+            m.rotation.z = (1 - u) * Math.PI * 2;
+            if (u >= 1) {
+              m.rotation.set(0, 0, 0);
+              this.flyingDie = null;
+            }
+          }
+
+          this.renderer.render(this.scene, this.camera);
+        }
+      };
+
+
+      /* ===================================================================
+         NETWORK CLIENT
+         =================================================================== */
+      const State = {
+        view: null,
+        token: null,
+        busy: false,
+        es: null,
+        admin: false,
+        lastLegCount: 0,
+        lastLeg: null,
+        lastHistory: 0,
+        sceneReady: false,
+        finishedShown: false,
+        pollTimer: null
+      };
+
+      async function api(path, { method = 'GET', body } = {}) {
+        const res = await fetch(path, {
+          method,
+          credentials: 'same-origin',
+          headers: body ? { 'Content-Type': 'application/json' } : {},
+          body: body ? JSON.stringify(body) : undefined
+        });
+        let data = {};
+        try { data = await res.json(); } catch { /* empty */ }
+        if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+        return data;
+      }
+
+      function setConn(text, ok = true) {
+        const el = $('conn-status');
+        if (el) el.textContent = text;
+        const dot = $('conn-dot');
+        if (dot) dot.className = `w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'} animate-pulse`;
+      }
+
+      function inviteLink() {
+        const base = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}`;
+        return `${base}?t=${encodeURIComponent(State.token || '')}`;
+      }
+
+      function myPlayer(st) {
+        if (!State.view || !State.view.you) return null;
+        return st.players.find((p) => p.id === State.view.you.pid) || null;
+      }
+
+      function isMyTurn(st) {
+        if (!State.view || st.phase !== 'playing' || st.gameOver) return false;
+        const cur = st.players[st.currentPlayerIdx];
+        return !!(cur && State.view.you.pid && cur.id === State.view.you.pid);
+      }
+
+      /* ---------------- boot / join ---------------- */
+
+      async function boot() {
+        Scene3D.init();
+        animate(0);
+        bindUI();
+
+        const params = new URLSearchParams(location.search);
+        const urlToken = params.get('t');
+        if (urlToken) {
+          State.token = urlToken.trim().toUpperCase();
+          localStorage.setItem('camelup_v2_invite', State.token);
+          try { history.replaceState({}, '', location.pathname); } catch { /* ignore */ }
+        } else {
+          State.token = localStorage.getItem('camelup_v2_invite') || null;
+        }
+        $('player-name-input').value = localStorage.getItem('camelup_v2_name') || 'Explorer';
+
+        // Resume an existing seat from the session cookie.
+        try {
+          const view = await api('api/state');
+          // A different invite in the URL means "join this table instead".
+          if (urlToken && view.invite && view.invite.code !== State.token) {
+            showJoin();
+            return;
+          }
+          enterTable(view);
+          return;
+        } catch (err) {
+          if (err.status !== 401) console.warn('state probe failed', err.message);
+        }
+        showJoin();
+      }
+
+      async function showJoin() {
+        $('token-gate-overlay').classList.remove('hidden');
+        $('gate-lobby-view').classList.add('hidden');
+        $('gate-join-view').classList.remove('hidden');
+        $('game-hud').classList.add('hidden');
+        $('game-hud').classList.remove('flex');
+        Scene3D.orbit.autoRotate = true;
+        setConn(State.token ? 'Invite loaded' : 'No invite', !!State.token);
+
+        const wrap = $('paste-invite-wrap');
+        if (!State.token) {
+          wrap.classList.remove('hidden');
+          $('invite-banner').classList.add('hidden');
+          $('seat-grid').innerHTML = '';
+          $('seat-availability').textContent = '';
+          $('gate-subtitle').textContent = 'Open your invite link to join a table';
+          $('join-btn').disabled = true;
+          return;
+        }
+
+        wrap.classList.add('hidden');
+        $('join-btn').disabled = true;
+        $('gate-subtitle').textContent = 'Joining table…';
+
+        try {
+          const info = await api(`api/table?t=${encodeURIComponent(State.token)}`);
+          renderJoin(info);
+        } catch (err) {
+          $('gate-subtitle').textContent = 'Invite problem';
+          $('join-error').textContent = err.message;
+          $('join-error').classList.remove('hidden');
+          // Let them paste a different link.
+          wrap.classList.remove('hidden');
+          setConn('Invite rejected', false);
+        }
+      }
+
+      function renderJoin(info) {
+        const invite = info.invite;
+        const table = info.table;
+        $('invite-banner').classList.remove('hidden');
+        $('invite-label').textContent = invite.label || 'Camel Up';
+        $('invite-code').textContent = invite.code;
+        $('gate-subtitle').textContent = table
+          ? (table.phase === 'lobby' ? 'Lobby open — pick a seat' : `Race ${table.phase}`)
+          : 'You are the first here — you will host';
+
+        const seatCount = table ? table.seatCount : Math.min(invite.maxSeats, 4);
+        const aiCount = table ? table.aiCount : 0;
+        const humanSeats = Math.max(1, seatCount - aiCount);
+        const taken = new Map();
+        if (table) table.seats.forEach((s) => taken.set(s.seat, s.name));
+
+        let free = 0;
+        const grid = $('seat-grid');
+        grid.innerHTML = '';
+        for (let seat = 0; seat < humanSeats; seat++) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const occupant = taken.get(seat);
+          if (occupant) {
+            btn.className = 'seat-btn taken w-full px-3 py-2.5 rounded-xl bg-black/30 border border-amber-500/15 text-left';
+            btn.disabled = true;
+            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/60">Seat ${seat + 1}</div>
+              <div class="text-xs font-semibold text-amber-100/70 truncate">${esc(occupant)}</div>`;
+          } else {
+            free += 1;
+            btn.className = 'seat-btn w-full px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-left';
+            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/70">Seat ${seat + 1}</div>
+              <div class="text-sm font-bold text-amber-100">${SEAT_ICONS[seat % SEAT_ICONS.length]} Open</div>`;
+            btn.dataset.seat = String(seat);
+            btn.addEventListener('click', () => {
+              grid.querySelectorAll('.seat-btn').forEach((b) => b.classList.remove('mine'));
+              btn.classList.add('mine');
+              State.chosenSeat = seat;
+            });
+          }
+          grid.appendChild(btn);
+        }
+        State.chosenSeat = undefined;
+        $('seat-availability').textContent = `${free} open seat${free === 1 ? '' : 's'}`;
+
+        const joinable = !table || table.phase === 'lobby';
+        $('join-btn').disabled = !joinable || free === 0;
+        if (table && table.phase === 'playing') {
+          $('join-error').textContent = 'The race is running — ask the host to open a new round.';
+          $('join-error').classList.remove('hidden');
+        } else if (table && table.phase === 'finished') {
+          $('join-error').textContent = 'This race finished — ask the host to open a new round.';
+          $('join-error').classList.remove('hidden');
+        } else {
+          $('join-error').classList.add('hidden');
+        }
+        setConn('Ready', true);
+      }
+
+      async function joinTable() {
+        const name = $('player-name-input').value.trim() || 'Explorer';
+        localStorage.setItem('camelup_v2_name', name);
+        $('join-btn').disabled = true;
+        try {
+          const view = await api('api/join', {
+            method: 'POST',
+            body: { token: State.token, name, seat: State.chosenSeat }
+          });
+          enterTable(view);
+        } catch (err) {
+          $('join-error').textContent = err.message;
+          $('join-error').classList.remove('hidden');
+          $('join-btn').disabled = false;
+        }
+      }
+
+      function enterTable(view) {
+        State.token = view.invite ? view.invite.code : State.token;
+        if (State.token) localStorage.setItem('camelup_v2_invite', State.token);
+        render(view);
+        connect();
+      }
+
+      /* ---------------- live updates ---------------- */
+
+      function connect() {
+        if (State.es) { State.es.close(); State.es = null; }
+        try {
+          const es = new EventSource('api/stream');
+          es.addEventListener('state', (e) => {
+            try {
+              const view = JSON.parse(e.data);
+              if (!State.view || view.seq >= State.view.seq) render(view);
+            } catch { /* ignore malformed */ }
+          });
+          es.onopen = () => setConn('Live', true);
+          es.onerror = () => setConn('Reconnecting…', false);
+          State.es = es;
+        } catch (err) {
+          setConn('Polling', false);
+        }
+        if (State.pollTimer) clearInterval(State.pollTimer);
+        State.pollTimer = setInterval(async () => {
+          if (State.es && State.es.readyState === 1) return;
+          try { render(await api('api/state')); } catch { /* stay quiet */ }
+        }, 8000);
+      }
+
+      async function refresh() {
+        try { render(await api('api/state')); } catch (err) { setConn('Disconnected', false); }
+      }
+
+      async function act(action) {
+        if (State.busy) return;
+        State.busy = true;
+        updateActionButtons();
+        try {
+          const view = await api('api/action', {
+            method: 'POST',
+            body: { action, expectedSeq: State.view.seq }
+          });
+          render(view);
+        } catch (err) {
+          showToast(err.message, 'error');
+          if (err.status === 409) await refresh();
+        } finally {
+          State.busy = false;
+          updateActionButtons();
+        }
+      }
+
+      /* ---------------- render ---------------- */
+
+      function render(view) {
+        State.view = view;
+        const st = view.state;
+        if (st.phase === 'lobby') {
+          showLobby(view);
+          return;
+        }
+        $('token-gate-overlay').classList.add('hidden');
+        const hud = $('game-hud');
+        hud.classList.remove('hidden');
+        hud.classList.add('flex');
+        Scene3D.orbit.autoRotate = false;
+
+        if (!State.sceneReady) {
+          // Entering a game mid-flight: do not replay old leg summaries.
+          State.lastLegCount = st.legResults.length;
+          State.lastHistory = (st.rolledDiceHistory || []).length;
+          State.lastLeg = st.leg;
+        }
+        syncScene(st);
+        renderHud(st, view);
+        updateActionButtons();
+        maybeSummary(st);
+      }
+
+      function showLobby(view) {
+        const st = view.state;
+        State.finishedShown = false;
+        State.sceneReady = false;
+        State.lastLegCount = 0;
+        State.lastHistory = 0;
+        State.lastLeg = null;
+        hideSummary();
+        $('game-hud').classList.add('hidden');
+        $('game-hud').classList.remove('flex');
+        $('token-gate-overlay').classList.remove('hidden');
+        $('gate-join-view').classList.add('hidden');
+        $('gate-lobby-view').classList.remove('hidden');
+        Scene3D.orbit.autoRotate = true;
+        Scene3D.syncCamels(st.stacks, true);
+        Scene3D.syncDesertTiles({});
+        Scene3D.syncRolledDice([]);
+        setConn('Lobby', true);
+
+        const isHost = view.you.isHost;
+        const list = $('lobby-seats');
+        list.innerHTML = '';
+        const humans = Math.max(1, st.seatCount - st.aiCount);
+        for (let seat = 0; seat < st.seatCount; seat++) {
+          const row = document.createElement('div');
+          const human = st.seats.find((s) => s.seat === seat);
+          const isHumanSeat = seat < humans;
+          if (human) {
+            row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/25';
+            row.innerHTML = `<span class="text-sm font-semibold text-amber-100">${SEAT_ICONS[seat % 8]} ${esc(human.name)}</span>
+              <span class="text-[10px] uppercase tracking-wider text-amber-300/70">${human.pid === st.hostPid ? 'Host' : (view.you.pid === human.pid ? 'You' : 'Seated')}</span>`;
+          } else if (isHumanSeat) {
+            row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-dashed border-amber-500/25';
+            row.innerHTML = `<span class="text-sm text-amber-200/60">${SEAT_ICONS[seat % 8]} Open seat</span><span class="text-[10px] text-amber-300/50">waiting</span>`;
+          } else {
+            row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/20';
+            row.innerHTML = `<span class="text-sm text-sky-200/80">🤖 Computer player</span><span class="text-[10px] uppercase tracking-wider text-sky-300/60">bot</span>`;
+          }
+          list.appendChild(row);
+        }
+
+        $('lobby-status').textContent = `${st.seats.length} human · ${st.aiCount} bot${st.aiCount === 1 ? '' : 's'} planned`;
+        $('lobby-invite-link').value = inviteLink();
+
+        const controls = $('host-controls');
+        controls.classList.toggle('hidden', !isHost);
+        $('lobby-waiting').classList.toggle('hidden', isHost);
+
+        if (isHost) {
+          const maxSeats = (view.invite && view.invite.maxSeats) || 8;
+          const seatSel = $('lobby-seat-count');
+          seatSel.innerHTML = '';
+          for (let n = 2; n <= maxSeats; n++) {
+            const o = document.createElement('option');
+            o.value = String(n); o.textContent = `${n} seats`;
+            if (n === st.seatCount) o.selected = true;
+            seatSel.appendChild(o);
+          }
+          const aiSel = $('lobby-ai-count');
+          aiSel.innerHTML = '';
+          for (let n = 0; n <= st.seatCount - 1; n++) {
+            const o = document.createElement('option');
+            o.value = String(n); o.textContent = n === 0 ? 'None' : `${n} bot${n === 1 ? '' : 's'}`;
+            if (n === st.aiCount) o.selected = true;
+            aiSel.appendChild(o);
+          }
+          $('start-game-btn').disabled = st.seats.length === 0;
+          $('host-hint').textContent = `${st.seats.length} human seat${st.seats.length === 1 ? '' : 's'} filled — unfilled seats become computer players.`;
+        }
+      }
+
+      function syncScene(st) {
+        const first = !State.sceneReady;
+        Scene3D.syncCamels(st.stacks, first);
+        Scene3D.syncDesertTiles(st.desertTiles);
+        const hist = st.rolledDiceHistory || [];
+        Scene3D.syncRolledDice(hist);
+        if (!first && hist.length > State.lastHistory && st.leg === State.lastLeg) {
+          SoundFX.playDice();
+        }
+        State.lastHistory = hist.length;
+        State.lastLeg = st.leg;
+        State.sceneReady = true;
+      }
+
+      function renderHud(st, view) {
+        $('hud-leg-num').textContent = st.leg;
+        $('hud-dice-left').textContent = Math.max(0, 5 - st.rolledCount);
+
+        const pills = $('hud-dice-pills');
+        pills.innerHTML = '';
+        [...RACING_IDS, 'crazy'].forEach((id) => {
+          const inPyramid = st.pyramidDice.includes(id);
+          const dot = document.createElement('span');
+          dot.className = `w-3 h-3 rounded-sm border border-white/40 transition-opacity ${inPyramid ? 'opacity-100' : 'opacity-20'}`;
+          dot.style.backgroundColor = id === 'crazy' ? '#9ca3af' : camelOf(id).css;
+          dot.title = id === 'crazy' ? 'Crazy camel die' : `${camelOf(id).name} die`;
+          pills.appendChild(dot);
+        });
+
+        const strip = $('hud-players-strip');
+        strip.innerHTML = '';
+        st.players.forEach((p, idx) => {
+          const isCurr = idx === st.currentPlayerIdx && st.phase === 'playing';
+          const isMe = view.you.pid === p.id;
+          const card = document.createElement('div');
+          card.className = `px-2.5 py-1 rounded-xl text-xs flex items-center gap-2 whitespace-nowrap border transition ${
+            isCurr ? 'bg-amber-500/25 border-amber-400 text-amber-100 active-turn-glow'
+                   : 'bg-black/30 border-amber-500/15 text-amber-200/75'
+          }`;
+          card.innerHTML = `<span class="font-semibold">${esc(p.name)}${p.isAI ? ' 🤖' : ''}${isMe ? ' (you)' : ''}</span>
+            <span class="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-amber-300">${p.coins}💰</span>`;
+          strip.appendChild(card);
+        });
+
+        const stand = $('hud-standings');
+        stand.innerHTML = '';
+        standings(st).forEach((s, i) => {
+          const def = camelOf(s.id);
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between bg-black/25 px-2 py-1 rounded-lg';
+          row.innerHTML = `<div class="flex items-center gap-1.5">
+              <span class="text-[10px] text-amber-300/70 font-mono">#${i + 1}</span>
+              <span class="w-2.5 h-2.5 rounded-full" style="background:${def.css}"></span>
+              <span class="font-medium">${def.name}</span>
+            </div>
+            <span class="font-mono text-[11px] text-amber-200/80">S${s.space}</span>`;
+          stand.appendChild(row);
+        });
+
+        const log = $('hud-log');
+        log.innerHTML = (st.logs || []).slice(0, 30)
+          .map((m) => `<div class="py-1 border-b border-amber-500/10 last:border-0">${esc(m)}</div>`)
+          .join('');
+
+        const cur = st.players[st.currentPlayerIdx];
+        const banner = $('turn-banner-text');
+        const dot = $('turn-indicator-dot');
+        if (st.phase === 'finished') {
+          banner.textContent = 'Race over — final standings';
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+        } else if (cur) {
+          const mine = view.you.pid === cur.id;
+          banner.textContent = mine ? 'Your turn — choose an action' : `${cur.name}${cur.isAI ? ' 🤖' : ''} is choosing…`;
+          dot.className = `w-2 h-2 rounded-full ${mine ? 'bg-amber-400' : 'bg-amber-400/40'}`;
+        }
+      }
+
+      function standings(st) {
+        const order = [];
+        for (let s = 15; s >= 0; s--) {
+          const stack = st.stacks[s] || [];
+          for (let h = stack.length - 1; h >= 0; h--) {
+            if (RACING_IDS.includes(stack[h])) order.push({ id: stack[h], space: s + 1 });
+          }
+        }
+        return order;
+      }
+
+      function updateActionButtons() {
+        const st = State.view && State.view.state;
+        const can = !!(st && isMyTurn(st) && !State.busy);
+        ['act-roll', 'act-leg-bet', 'act-desert-tile', 'act-race-bet'].forEach((id) => {
+          const el = $(id);
+          if (el) el.disabled = !can;
+        });
+      }
+
+      /* ---------------- action modals ---------------- */
+
+      function openActionModal(title, renderFn) {
+        const modal = $('action-modal');
+        $('action-modal-title').textContent = title;
+        const body = $('action-modal-body');
+        body.innerHTML = '';
+        renderFn(body, closeActionModal);
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      function closeActionModal() {
+        const modal = $('action-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      function validDesertSpaces(st, pid) {
+        const out = [];
+        for (let s = 1; s < 16; s++) {
+          if ((st.stacks[s] || []).length) continue;
+          const conflict = [s - 1, s, s + 1].some((idx) => {
+            if (idx < 0 || idx > 15) return false;
+            const t = st.desertTiles[idx];
+            return t && t.playerId !== pid;
+          });
+          if (!conflict) out.push(s);
+        }
+        return out;
+      }
+
+      function openLegBetModal() {
+        const st = State.view.state;
+        openActionModal('🎟️ Take a leg ticket', (body, close) => {
+          const grid = document.createElement('div');
+          grid.className = 'grid grid-cols-1 gap-2';
+          RACING_IDS.forEach((id) => {
+            const def = camelOf(id);
+            const pile = st.legTiles[id] || [];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.disabled = pile.length === 0;
+            btn.className = 'game-btn w-full px-4 py-3 rounded-xl flex items-center justify-between text-sm font-bold text-white border border-white/20';
+            btn.style.background = `linear-gradient(135deg, ${def.css}, #1c1917)`;
+            btn.innerHTML = `<span>🐪 ${def.name}</span>
+              <span class="font-mono bg-black/35 px-2.5 py-1 rounded-lg">${pile.length ? `Top: ${pile[0]}💰 · ${pile.length} left` : 'Empty'}</span>`;
+            btn.addEventListener('click', () => { close(); act({ type: 'LEG_BET', camelId: id }); });
+            grid.appendChild(btn);
+          });
+          body.appendChild(grid);
+        });
+      }
+
+      function openDesertModal() {
+        const st = State.view.state;
+        const pid = State.view.you.pid;
+        const valid = validDesertSpaces(st, pid);
+        openActionModal('🌴 Place your oasis / mirage', (body, close) => {
+          if (!valid.length) {
+            body.innerHTML = '<p class="text-xs text-rose-300">No valid space right now.</p>';
+            return;
+          }
+          let tileType = 'oasis';
+          const toggle = document.createElement('div');
+          toggle.className = 'grid grid-cols-2 gap-2';
+          toggle.innerHTML = `<button id="dt-oasis" type="button" class="py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white border-2 border-emerald-300">🌴 Oasis (+1)</button>
+            <button id="dt-mirage" type="button" class="py-2 rounded-xl text-xs font-bold bg-stone-800 text-rose-200 border border-rose-400/30">🔥 Mirage (−1)</button>`;
+          body.appendChild(toggle);
+          const bOasis = toggle.querySelector('#dt-oasis');
+          const bMirage = toggle.querySelector('#dt-mirage');
+          bOasis.onclick = () => {
+            tileType = 'oasis';
+            bOasis.className = 'py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white border-2 border-emerald-300';
+            bMirage.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-rose-200 border border-rose-400/30';
+          };
+          bMirage.onclick = () => {
+            tileType = 'mirage';
+            bMirage.className = 'py-2 rounded-xl text-xs font-bold bg-rose-600 text-white border-2 border-rose-300';
+            bOasis.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-emerald-200 border border-emerald-400/30';
+          };
+
+          const lbl = document.createElement('div');
+          lbl.className = 'text-[11px] text-amber-200/75 pt-1';
+          lbl.textContent = 'Pick an empty space (not adjacent to another tile):';
+          body.appendChild(lbl);
+
+          const grid = document.createElement('div');
+          grid.className = 'grid grid-cols-4 gap-2';
+          valid.forEach((s) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 font-mono text-xs font-bold border border-amber-400/30';
+            b.textContent = `S${s + 1}`;
+            b.onclick = () => { close(); act({ type: 'DESERT_TILE', spaceIdx: s, tileType }); };
+            grid.appendChild(b);
+          });
+          body.appendChild(grid);
+        });
+      }
+
+      function openRaceBetModal() {
+        const st = State.view.state;
+        const me = myPlayer(st);
+        if (!me) return;
+        openActionModal('🏆 Secret overall bet', (body, close) => {
+          if (!me.availableRaceCards.length) {
+            body.innerHTML = '<p class="text-xs text-rose-300">You have used all five of your cards.</p>';
+            return;
+          }
+          let kind = 'winner';
+          const toggle = document.createElement('div');
+          toggle.className = 'grid grid-cols-2 gap-2';
+          toggle.innerHTML = `<button id="rb-win" type="button" class="py-2 rounded-xl text-xs font-bold bg-amber-500 text-stone-950 border-2 border-amber-200">🥇 Race winner</button>
+            <button id="rb-lose" type="button" class="py-2 rounded-xl text-xs font-bold bg-stone-800 text-purple-200 border border-purple-400/30">🐢 Race loser</button>`;
+          body.appendChild(toggle);
+          const bWin = toggle.querySelector('#rb-win');
+          const bLose = toggle.querySelector('#rb-lose');
+          bWin.onclick = () => {
+            kind = 'winner';
+            bWin.className = 'py-2 rounded-xl text-xs font-bold bg-amber-500 text-stone-950 border-2 border-amber-200';
+            bLose.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-purple-200 border border-purple-400/30';
+          };
+          bLose.onclick = () => {
+            kind = 'loser';
+            bLose.className = 'py-2 rounded-xl text-xs font-bold bg-purple-600 text-white border-2 border-purple-300';
+            bWin.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-amber-200 border border-amber-400/30';
+          };
+
+          const list = document.createElement('div');
+          list.className = 'grid grid-cols-1 gap-2 pt-1';
+          me.availableRaceCards.forEach((id) => {
+            const def = camelOf(id);
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'game-btn w-full px-4 py-2.5 rounded-xl text-sm font-bold text-white flex items-center justify-between';
+            b.style.background = `linear-gradient(135deg, ${def.css}, #1c1917)`;
+            b.innerHTML = `<span>🐪 ${def.name}</span><span class="text-xs opacity-80">Place card</span>`;
+            b.onclick = () => { close(); act({ type: 'RACE_BET', camelId: id, betType: kind }); };
+            list.appendChild(b);
+          });
+          body.appendChild(list);
+        });
+      }
+
+      /* ---------------- summaries ---------------- */
+
+      function hideSummary() {
+        const modal = $('summary-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      function showSummary(icon, title, subtitle, lines, buttonText, onContinue) {
+        $('summary-icon').textContent = icon;
+        $('summary-title').textContent = title;
+        $('summary-subtitle').textContent = subtitle;
+        $('summary-details').innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
+        const btn = $('summary-continue-btn');
+        btn.textContent = buttonText;
+        btn.disabled = false;
+        btn.onclick = () => { hideSummary(); if (onContinue) onContinue(); };
+        const modal = $('summary-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      function maybeSummary(st) {
+        if (st.phase === 'finished') {
+          if (State.finishedShown) return;
+          State.finishedShown = true;
+          const rows = (st.finalStandings || []).map((p, i) => `#${i + 1} ${p.name}${p.isAI ? ' 🤖' : ''} — ${p.coins}💰`);
+          const lines = [...(st.lastOutcomeLines || []), '—', ...rows];
+          const isHost = State.view.you.isHost;
+          showSummary('🏆', `${st.finalStandings && st.finalStandings[0] ? st.finalStandings[0].name : 'Winner'} wins the cup!`,
+            'Final standings', lines,
+            isHost ? 'Open the table for a new round' : 'Waiting for the host…',
+            isHost ? async () => {
+              try { State.finishedShown = false; render(await api('api/reset', { method: 'POST', body: {} })); }
+              catch (err) { showToast(err.message, 'error'); }
+            } : null);
+          return;
+        }
+
+        if (st.legResults.length > State.lastLegCount) {
+          State.lastLegCount = st.legResults.length;
+          const r = st.legResults[st.legResults.length - 1];
+          showSummary('🏜️', `Leg ${r.leg} complete`, 'Settled by the server', r.lines, 'Continue', null);
+          const title = `Leg ${r.leg} complete`;
+          setTimeout(() => {
+            const modal = $('summary-modal');
+            if (modal && !modal.classList.contains('hidden') && $('summary-title').textContent === title) hideSummary();
+          }, 8000);
+        }
+      }
+
+      /* ---------------- admin ---------------- */
+
+      async function openAdmin() {
+        const modal = $('admin-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        $('admin-pin-error').classList.add('hidden');
+        await loadInvites();
+      }
+
+      function closeAdmin() {
+        const modal = $('admin-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      async function loadInvites() {
+        try {
+          const data = await api('api/admin/invites');
+          State.admin = true;
+          $('admin-pin-view').classList.add('hidden');
+          $('admin-dashboard-view').classList.remove('hidden');
+          renderInvites(data.invites);
+        } catch (err) {
+          State.admin = false;
+          $('admin-pin-view').classList.remove('hidden');
+          $('admin-dashboard-view').classList.add('hidden');
+          if (err.status !== 401) showToast(err.message, 'error');
+        }
+      }
+
+      function renderInvites(invites) {
+        $('invite-count-badge').textContent = invites.length;
+        const tbody = $('admin-invites-tbody');
+        tbody.innerHTML = '';
+        $('admin-invites-empty').classList.toggle('hidden', invites.length > 0);
+        invites.forEach((inv) => {
+          const t = inv.table;
+          const tableText = t ? `${t.phase}${t.players && t.players.length ? ` · ${t.players.join(', ')}` : ''}` : 'not opened';
+          const tr = document.createElement('tr');
+          tr.innerHTML = `<td class="py-2 pr-3 font-mono font-bold text-amber-200">${esc(inv.code)}</td>
+            <td class="py-2 pr-3 text-amber-100/80">${esc(inv.label)}</td>
+            <td class="py-2 pr-3 text-amber-200/70 text-[11px]">${esc(tableText)}</td>
+            <td class="py-2 text-right whitespace-nowrap space-x-1">
+              <button data-act="link" class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200">Copy link</button>
+              ${inv.revoked ? '<span class="text-rose-300 text-[11px]">revoked</span>'
+                : '<button data-act="revoke" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200">Revoke</button>'}
+            </td>`;
+          tr.querySelector('[data-act="link"]').addEventListener('click', () => copyText(inv.url, 'Invite link copied'));
+          const rev = tr.querySelector('[data-act="revoke"]');
+          if (rev) rev.addEventListener('click', async () => {
+            try { await api('api/admin/revoke', { method: 'POST', body: { code: inv.code } }); await loadInvites(); showToast('Invite revoked.', 'info'); }
+            catch (err) { showToast(err.message, 'error'); }
+          });
+          tbody.appendChild(tr);
+        });
+      }
+
+      async function submitAdminPin() {
+        const pin = $('admin-pin-input').value.trim();
+        if (!pin) return;
+        try {
+          await api('api/admin/login', { method: 'POST', body: { pin } });
+          $('admin-pin-input').value = '';
+          $('admin-pin-error').classList.add('hidden');
+          await loadInvites();
+        } catch (err) {
+          $('admin-pin-error').textContent = err.message;
+          $('admin-pin-error').classList.remove('hidden');
+        }
+      }
+
+      async function issueInvite() {
+        try {
+          const data = await api('api/admin/invite', {
+            method: 'POST',
+            body: {
+              label: $('admin-invite-label').value.trim() || 'Table',
+              seats: Number($('admin-invite-seats').value),
+              ttlHours: Number($('admin-invite-ttl').value)
+            }
+          });
+          $('new-invite-box').classList.remove('hidden');
+          $('new-invite-url').value = data.invite.url;
+          await loadInvites();
+          showToast('Invite link created.', 'success');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
+
+      /* ---------------- bindings ---------------- */
+
+      function bindUI() {
+        $('join-btn').addEventListener('click', joinTable);
+        $('player-name-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinTable(); });
+        $('paste-invite-btn').addEventListener('click', () => {
+          const raw = $('paste-invite').value.trim();
+          const m = /[?&]t=([A-Za-z0-9-]+)/.exec(raw);
+          const code = (m ? m[1] : raw).trim().toUpperCase();
+          if (!/^CML-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) { showToast('That does not look like an invite link.', 'error'); return; }
+          State.token = code;
+          localStorage.setItem('camelup_v2_invite', code);
+          $('join-error').classList.add('hidden');
+          showJoin();
+        });
+
+        $('start-game-btn').addEventListener('click', async () => {
+          try { render(await api('api/start', { method: 'POST', body: {} })); }
+          catch (err) { showToast(err.message, 'error'); }
+        });
+        const applyConfig = async () => {
+          try {
+            render(await api('api/config', {
+              method: 'POST',
+              body: { seatCount: Number($('lobby-seat-count').value), aiCount: Number($('lobby-ai-count').value) }
+            }));
+          } catch (err) { showToast(err.message, 'error'); await refresh(); }
+        };
+        $('lobby-seat-count').addEventListener('change', applyConfig);
+        $('lobby-ai-count').addEventListener('change', applyConfig);
+        $('copy-invite-btn').addEventListener('click', () => copyText($('lobby-invite-link').value, 'Invite link copied'));
+
+        $('act-roll').addEventListener('click', () => act({ type: 'SHAKE' }));
+        $('act-leg-bet').addEventListener('click', openLegBetModal);
+        $('act-desert-tile').addEventListener('click', openDesertModal);
+        $('act-race-bet').addEventListener('click', openRaceBetModal);
+        $('close-action-modal').addEventListener('click', closeActionModal);
+
+        $('btn-cam-reset').addEventListener('click', () => Scene3D.resetCamera());
+        $('btn-sound-toggle').addEventListener('click', (e) => {
+          SoundFX.enabled = !SoundFX.enabled;
+          e.currentTarget.textContent = SoundFX.enabled ? '🔊' : '🔇';
+        });
+        $('btn-rules').addEventListener('click', () => {
+          $('rules-modal').classList.remove('hidden');
+          $('rules-modal').classList.add('flex');
+        });
+        $('close-rules-btn').addEventListener('click', () => {
+          $('rules-modal').classList.add('hidden');
+          $('rules-modal').classList.remove('flex');
+        });
+
+        $('open-admin-from-gate').addEventListener('click', openAdmin);
+        $('btn-hud-admin').addEventListener('click', openAdmin);
+        $('close-admin-btn').addEventListener('click', closeAdmin);
+        $('admin-pin-submit').addEventListener('click', submitAdminPin);
+        $('admin-pin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAdminPin(); });
+        $('issue-invite-btn').addEventListener('click', issueInvite);
+        $('copy-new-invite').addEventListener('click', () => copyText($('new-invite-url').value, 'Invite link copied'));
+
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+      }
+
+      function animate(ts) {
+        requestAnimationFrame(animate);
+        Scene3D.tick((ts || 0) * 0.001);
+      }
+
+      window.addEventListener('load', boot);
+    })();
+
+  </script>
+
+</body>
+</html>

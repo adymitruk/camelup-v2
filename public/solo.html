@@ -1,0 +1,2774 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Camel Up v2 — 3D WASM Edition</title>
+
+  <!-- Google Fonts: Cinzel for desert theme headers, Inter for crisp UI -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Three.js r128 for 3D rendering -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous"></script>
+
+  <!-- Tone.js for procedural sound effects (no external audio files needed) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js" crossorigin="anonymous"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background-color: #1c130a;
+      color: #fef3c7;
+      user-select: none;
+    }
+
+    .font-display {
+      font-family: 'Cinzel', serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Glassmorphic desert-gold panels */
+    .desert-panel {
+      background: linear-gradient(145deg, rgba(35, 22, 12, 0.88), rgba(20, 13, 7, 0.92));
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(245, 185, 86, 0.32);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 228, 168, 0.14);
+    }
+
+    /* Tactile 3D game buttons */
+    .game-btn {
+      position: relative;
+      transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45), 0 8px 16px rgba(0, 0, 0, 0.35);
+    }
+    .game-btn:hover:not(:disabled) {
+      transform: translateY(-2px);
+      filter: brightness(1.08);
+      box-shadow: 0 6px 0 rgba(0, 0, 0, 0.45), 0 12px 20px rgba(0, 0, 0, 0.4);
+    }
+    .game-btn:active:not(:disabled) {
+      transform: translateY(2px);
+      box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), 0 4px 8px rgba(0, 0, 0, 0.35);
+    }
+    .game-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      filter: grayscale(0.4);
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(245, 185, 86, 0.35);
+      border-radius: 999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(245, 185, 86, 0.6);
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 12px rgba(245, 158, 11, 0.35); }
+      50% { box-shadow: 0 0 24px rgba(245, 158, 11, 0.75); }
+    }
+    .active-turn-glow {
+      animation: pulseGlow 2s infinite;
+    }
+
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-slide-up {
+      animation: slideUp 0.25s ease-out forwards;
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.pointer-events-auto{pointer-events:auto}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0px}.left-0{left:0px}.left-1\/2{left:50%}.right-0{right:0px}.top-0{top:0px}.top-4{top:1rem}.z-20{z-index:20}.z-40{z-index:40}.z-50{z-index:50}.z-\[100\]{z-index:100}.z-\[60\]{z-index:60}.z-\[65\]{z-index:65}.z-\[68\]{z-index:68}.z-\[70\]{z-index:70}.my-auto{margin-top:auto;margin-bottom:auto}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-6{margin-bottom:1.5rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-2\.5{margin-top:0.625rem}.block{display:block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-1\.5{height:0.375rem}.h-16{height:4rem}.h-2{height:0.5rem}.max-h-52{max-height:13rem}.max-h-60{max-height:15rem}.max-h-64{max-height:16rem}.max-h-\[85vh\]{max-height:85vh}.max-h-\[92vh\]{max-height:92vh}.w-16{width:4rem}.w-2{width:0.5rem}.w-44{width:11rem}.w-48{width:12rem}.w-60{width:15rem}.w-72{width:18rem}.w-\[92\%\]{width:92%}.w-full{width:100%}.min-w-\[120px\]{min-width:120px}.min-w-\[130px\]{min-width:130px}.max-w-3xl{max-width:48rem}.max-w-4xl{max-width:56rem}.max-w-full{max-width:100%}.max-w-lg{max-width:32rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.max-w-xl{max-width:36rem}.max-w-xs{max-width:20rem}.flex-1{flex:1 1 0%}.-translate-x-1\/2{--tw-translate-x:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes pulse{50%{opacity:.5}}.animate-pulse{animation:pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite}.cursor-pointer{cursor:pointer}.list-inside{list-style-position:inside}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-end{align-items:flex-end}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-2\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.625rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.625rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-amber-500\/10 > :not([hidden]) ~ :not([hidden]){border-color:rgb(245 158 11 / 0.1)}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-nowrap{white-space:nowrap}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-3xl{border-radius:1.5rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-md{border-radius:0.375rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-l{border-left-width:1px}.border-t{border-top-width:1px}.border-amber-400\/30{border-color:rgb(251 191 36 / 0.3)}.border-amber-400\/40{border-color:rgb(251 191 36 / 0.4)}.border-amber-500\/15{border-color:rgb(245 158 11 / 0.15)}.border-amber-500\/20{border-color:rgb(245 158 11 / 0.2)}.border-amber-500\/25{border-color:rgb(245 158 11 / 0.25)}.border-amber-500\/30{border-color:rgb(245 158 11 / 0.3)}.border-amber-500\/35{border-color:rgb(245 158 11 / 0.35)}.border-emerald-400\/30{border-color:rgb(52 211 153 / 0.3)}.border-rose-400\/30{border-color:rgb(251 113 133 / 0.3)}.bg-amber-400{--tw-bg-opacity:1;background-color:rgb(251 191 36 / var(--tw-bg-opacity, 1))}.bg-amber-500\/15{background-color:rgb(245 158 11 / 0.15)}.bg-amber-500\/20{background-color:rgb(245 158 11 / 0.2)}.bg-amber-500\/25{background-color:rgb(245 158 11 / 0.25)}.bg-black\/20{background-color:rgb(0 0 0 / 0.2)}.bg-black\/25{background-color:rgb(0 0 0 / 0.25)}.bg-black\/30{background-color:rgb(0 0 0 / 0.3)}.bg-black\/35{background-color:rgb(0 0 0 / 0.35)}.bg-black\/45{background-color:rgb(0 0 0 / 0.45)}.bg-black\/55{background-color:rgb(0 0 0 / 0.55)}.bg-black\/65{background-color:rgb(0 0 0 / 0.65)}.bg-black\/70{background-color:rgb(0 0 0 / 0.7)}.bg-black\/75{background-color:rgb(0 0 0 / 0.75)}.bg-emerald-400{--tw-bg-opacity:1;background-color:rgb(52 211 153 / var(--tw-bg-opacity, 1))}.bg-emerald-500\/20{background-color:rgb(16 185 129 / 0.2)}.bg-rose-500\/20{background-color:rgb(244 63 94 / 0.2)}.bg-sky-500\/20{background-color:rgb(14 165 233 / 0.2)}.bg-stone-800{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.bg-stone-950{--tw-bg-opacity:1;background-color:rgb(12 10 9 / var(--tw-bg-opacity, 1))}.bg-stone-950\/80{background-color:rgb(12 10 9 / 0.8)}.bg-stone-950\/90{background-color:rgb(12 10 9 / 0.9)}.bg-gradient-to-b{background-image:linear-gradient(to bottom, var(--tw-gradient-stops))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-amber-100{--tw-gradient-from:#fef3c7 var(--tw-gradient-from-position);--tw-gradient-to:rgb(254 243 199 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-amber-300{--tw-gradient-from:#fcd34d var(--tw-gradient-from-position);--tw-gradient-to:rgb(252 211 77 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-amber-600{--tw-gradient-from:#d97706 var(--tw-gradient-from-position);--tw-gradient-to:rgb(217 119 6 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-emerald-300{--tw-gradient-from:#6ee7b7 var(--tw-gradient-from-position);--tw-gradient-to:rgb(110 231 183 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-emerald-500{--tw-gradient-from:#10b981 var(--tw-gradient-from-position);--tw-gradient-to:rgb(16 185 129 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-purple-500{--tw-gradient-from:#a855f7 var(--tw-gradient-from-position);--tw-gradient-to:rgb(168 85 247 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-sky-300{--tw-gradient-from:#7dd3fc var(--tw-gradient-from-position);--tw-gradient-to:rgb(125 211 252 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.from-sky-500{--tw-gradient-from:#0ea5e9 var(--tw-gradient-from-position);--tw-gradient-to:rgb(14 165 233 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-amber-300{--tw-gradient-to:rgb(252 211 77 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #fcd34d var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-emerald-400{--tw-gradient-to:rgb(52 211 153 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #34d399 var(--tw-gradient-via-position), var(--tw-gradient-to)}.via-yellow-300{--tw-gradient-to:rgb(253 224 71 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #fde047 var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-amber-500{--tw-gradient-to:#f59e0b var(--tw-gradient-to-position)}.to-amber-600{--tw-gradient-to:#d97706 var(--tw-gradient-to-position)}.to-blue-700{--tw-gradient-to:#1d4ed8 var(--tw-gradient-to-position)}.to-emerald-500{--tw-gradient-to:#10b981 var(--tw-gradient-to-position)}.to-indigo-700{--tw-gradient-to:#4338ca var(--tw-gradient-to-position)}.to-sky-500{--tw-gradient-to:#0ea5e9 var(--tw-gradient-to-position)}.to-teal-700{--tw-gradient-to:#0f766e var(--tw-gradient-to-position)}.bg-clip-text{-webkit-background-clip:text;background-clip:text}.p-2{padding:0.5rem}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.pl-1{padding-left:0.25rem}.pl-2{padding-left:0.5rem}.pr-1{padding-right:0.25rem}.pr-3{padding-right:0.75rem}.pt-2{padding-top:0.5rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.text-5xl{font-size:3rem;line-height:1}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-widest{letter-spacing:0.1em}.text-amber-100{--tw-text-opacity:1;color:rgb(254 243 199 / var(--tw-text-opacity, 1))}.text-amber-100\/85{color:rgb(254 243 199 / 0.85)}.text-amber-200{--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.text-amber-200\/50{color:rgb(253 230 138 / 0.5)}.text-amber-200\/55{color:rgb(253 230 138 / 0.55)}.text-amber-200\/60{color:rgb(253 230 138 / 0.6)}.text-amber-200\/65{color:rgb(253 230 138 / 0.65)}.text-amber-200\/70{color:rgb(253 230 138 / 0.7)}.text-amber-200\/75{color:rgb(253 230 138 / 0.75)}.text-amber-200\/80{color:rgb(253 230 138 / 0.8)}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-amber-300\/80{color:rgb(252 211 77 / 0.8)}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-300\/90{color:rgb(110 231 183 / 0.9)}.text-rose-200{--tw-text-opacity:1;color:rgb(254 205 211 / var(--tw-text-opacity, 1))}.text-rose-400{--tw-text-opacity:1;color:rgb(251 113 133 / var(--tw-text-opacity, 1))}.text-sky-200{--tw-text-opacity:1;color:rgb(186 230 253 / var(--tw-text-opacity, 1))}.text-sky-300{--tw-text-opacity:1;color:rgb(125 211 252 / var(--tw-text-opacity, 1))}.text-stone-950{--tw-text-opacity:1;color:rgb(12 10 9 / var(--tw-text-opacity, 1))}.text-transparent{color:transparent}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.placeholder-amber-200\/30::placeholder{color:rgb(253 230 138 / 0.3)}.accent-amber-400{accent-color:#fbbf24}.backdrop-blur-md{--tw-backdrop-blur:blur(12px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.hover\:bg-amber-500\/25:hover{background-color:rgb(245 158 11 / 0.25)}.hover\:bg-amber-500\/30:hover{background-color:rgb(245 158 11 / 0.3)}.hover\:bg-amber-500\/40:hover{background-color:rgb(245 158 11 / 0.4)}.hover\:bg-rose-500\/30:hover{background-color:rgb(244 63 94 / 0.3)}.hover\:bg-stone-700:hover{--tw-bg-opacity:1;background-color:rgb(68 64 60 / var(--tw-bg-opacity, 1))}.focus\:border-amber-400:focus{--tw-border-opacity:1;border-color:rgb(251 191 36 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-amber-400\/25:focus{--tw-ring-color:rgb(251 191 36 / 0.25)}@media (min-width: 640px){.sm\:flex{display:flex}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-4{grid-template-columns:repeat(4, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:p-2\.5{padding:0.625rem}.sm\:p-4{padding:1rem}.sm\:p-5{padding:1.25rem}.sm\:p-8{padding:2rem}.sm\:text-4xl{font-size:2.25rem;line-height:2.5rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}}@media (min-width: 768px){.md\:block{display:block}}@media (min-width: 1024px){.lg\:block{display:block}.lg\:flex{display:flex}}</style></head>
+<body>
+
+  <!-- 3D WebGL Viewport -->
+  <div id="canvas-container"></div>
+
+  <!-- Toast Notification Container (replaces alert/confirm) -->
+  <div id="toast-container" class="fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none w-[92%] max-w-md"></div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. TOKEN ACCESS GATE (BLOCKS ALL GAMEPLAY UNTIL VALID TOKEN PROVIDED) -->
+  <!-- ===================================================================== -->
+  <div id="token-gate-overlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-lg p-6 sm:p-8 animate-slide-up relative overflow-hidden">
+      <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-600 via-yellow-300 to-amber-600"></div>
+
+      <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+            <span id="wasm-dot-gate" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span id="wasm-status-gate">WASM Core Active</span>
+          </span>
+        </div>
+        <button id="open-admin-from-gate" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition flex items-center gap-1.5 cursor-pointer">
+          <span>🔐</span> Admin Console
+        </button>
+      </div>
+
+      <div class="text-center mb-6">
+        <div class="text-4xl mb-2">🐪🏜️🎲</div>
+        <h1 class="font-display text-3xl sm:text-4xl font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500">
+          CAMEL UP v2
+        </h1>
+        <p class="text-xs sm:text-sm text-amber-200/75 mt-1">
+          Realistic 3D WebAssembly Edition • Token-Gated Arena
+        </p>
+      </div>
+
+      <!-- Token Entry Form -->
+      <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/20 mb-5">
+        <label for="token-input" class="block text-xs font-semibold uppercase tracking-wider text-amber-300 mb-2">
+          Enter Issued Game Access Token
+        </label>
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <input id="token-input" type="text" placeholder="CML-XXXX-XXXX" autocomplete="off" spellcheck="false" class="flex-1 px-4 py-3 rounded-xl bg-stone-950/90 border border-amber-500/35 text-amber-100 placeholder-amber-200/30 font-mono text-sm tracking-widest uppercase focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25">
+          <button id="verify-token-btn" type="button" class="game-btn px-5 py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500 whitespace-nowrap">
+            Unlock Game
+          </button>
+        </div>
+        <p id="token-error-msg" class="text-xs text-rose-400 mt-2 hidden"></p>
+        <p class="text-[11px] text-amber-200/55 mt-2.5 leading-relaxed">
+          Access is strictly restricted. No game can start without an admin-issued token verified by the WASM cryptographic core.
+        </p>
+      </div>
+
+      <!-- Match Setup -->
+      <div class="grid grid-cols-2 gap-3 mb-4">
+        <div class="bg-black/25 rounded-xl p-3 border border-amber-500/15">
+          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Your Name</label>
+          <input id="player-name-input" type="text" value="Explorer" maxlength="16" class="w-full px-3 py-1.5 rounded-lg bg-stone-950/80 border border-amber-500/25 text-amber-100 text-sm focus:outline-none focus:border-amber-400">
+        </div>
+        <div class="bg-black/25 rounded-xl p-3 border border-amber-500/15">
+          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Opponents</label>
+          <select id="opponent-mode-select" class="w-full px-3 py-1.5 rounded-lg bg-stone-950/80 border border-amber-500/25 text-amber-100 text-sm focus:outline-none focus:border-amber-400">
+            <option value="ai3">1 Human + 3 AI Bots</option>
+            <option value="ai2">1 Human + 2 AI Bots</option>
+            <option value="ai1">1 Human + 1 AI Bot</option>
+            <option value="hotseat2">2 Players (Pass &amp; Play)</option>
+            <option value="hotseat4">4 Players (Pass &amp; Play)</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="play-now-btn" type="button" class="game-btn w-full py-3.5 mb-4 rounded-2xl font-display font-bold text-base tracking-wide text-stone-950 bg-gradient-to-b from-emerald-300 via-emerald-400 to-emerald-500 flex items-center justify-center gap-2">
+        <span>▶</span> Play Now
+      </button>
+
+      <div class="flex items-center justify-between text-[11px] text-amber-200/50 pt-2 border-t border-amber-500/15">
+        <span>Self-host ready: single-file + URL <code>?token=</code></span>
+        <span>Admin default PIN: <strong class="text-amber-300">1234</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 2. ADMIN CONSOLE MODAL (ISSUE, REVOKE & ANALYZE PAST GAMES)           -->
+  <!-- ===================================================================== -->
+  <div id="admin-modal" class="fixed inset-0 z-[70] hidden items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-md">
+    <div class="desert-panel rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up">
+      <!-- Admin Header -->
+      <div class="flex items-center justify-between px-5 py-4 border-b border-amber-500/25 bg-black/30">
+        <div class="flex items-center gap-3">
+          <span class="text-2xl">🛡️</span>
+          <div>
+            <h2 class="font-display text-lg sm:text-xl font-bold text-amber-200">Host Admin Console</h2>
+            <p class="text-xs text-amber-200/60">Issue WASM-signed tokens &amp; analyze event-sourced games</p>
+          </div>
+        </div>
+        <button id="close-admin-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">
+          ✕ Close
+        </button>
+      </div>
+
+      <!-- Admin PIN Lock Screen -->
+      <div id="admin-pin-view" class="p-8 flex flex-col items-center justify-center text-center">
+        <div class="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-3xl mb-4">🔑</div>
+        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Admin Authentication</h3>
+        <p class="text-xs text-amber-200/65 mb-5 max-w-sm">
+          Enter your server host PIN to issue tokens or replay past games. (Default PIN is <strong class="text-amber-300">1234</strong>.)
+        </p>
+        <div class="flex gap-2 w-full max-w-xs">
+          <input id="admin-pin-input" type="password" placeholder="Enter PIN" maxlength="12" class="flex-1 px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-center font-mono tracking-widest text-amber-100 focus:outline-none focus:border-amber-400">
+          <button id="admin-pin-submit" type="button" class="game-btn px-5 py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+            Login
+          </button>
+        </div>
+        <p id="admin-pin-error" class="text-xs text-rose-400 mt-2 hidden">Invalid Admin PIN.</p>
+      </div>
+
+      <!-- Admin Dashboard Content -->
+      <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
+        <!-- Issue New Token Card -->
+        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2">
+            <span>🎟️</span> Issue New Game Token
+          </h3>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Player / Group Label</label>
+              <input id="admin-token-label" type="text" placeholder="e.g. Friday Night Table" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400">
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Max Uses</label>
+              <select id="admin-token-uses" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
+                <option value="1">1 Use (Single Game)</option>
+                <option value="5" selected="">5 Uses</option>
+                <option value="20">20 Uses</option>
+                <option value="9999">Unlimited</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Expiration</label>
+              <select id="admin-token-expiry" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
+                <option value="1">1 Hour</option>
+                <option value="24" selected="">24 Hours</option>
+                <option value="168">7 Days</option>
+                <option value="0">Never Expires</option>
+              </select>
+            </div>
+            <div class="flex items-end">
+              <button id="issue-token-btn" type="button" class="game-btn w-full py-2.5 px-4 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">
+                + Issue Token
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Issued Tokens Table -->
+        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/20">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 flex items-center gap-2">
+              <span>📋</span> Issued Tokens Registry
+              <span id="token-count-badge" class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-200">0</span>
+            </h3>
+            <div class="flex gap-2">
+              <button id="purge-revoked-btn" type="button" class="px-3 py-1 rounded-lg text-xs bg-stone-800 hover:bg-stone-700 text-amber-200 border border-amber-500/20">
+                Clean Inactive
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="border-b border-amber-500/20 text-amber-300/80 uppercase tracking-wider">
+                  <th class="py-2 pr-3">Token Code</th>
+                  <th class="py-2 pr-3">Label</th>
+                  <th class="py-2 pr-3">Uses</th>
+                  <th class="py-2 pr-3">Status</th>
+                  <th class="py-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="admin-tokens-tbody" class="divide-y divide-amber-500/10"></tbody>
+            </table>
+          </div>
+          <div id="admin-tokens-empty" class="text-center py-6 text-xs text-amber-200/50 hidden">
+            No tokens issued yet. Click "+ Issue Token" above to create one.
+          </div>
+        </div>
+
+        <!-- Event-Sourced Past Games Registry -->
+        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/20">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 flex items-center gap-2">
+              <span>🎞️</span> Event-Sourced Games Archive
+              <span id="games-count-badge" class="px-2 py-0.5 rounded-full text-[11px] bg-sky-500/20 text-sky-200">0</span>
+            </h3>
+            <span class="text-[11px] text-amber-200/60">Scrub every move in 3D via event replay</span>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="border-b border-amber-500/20 text-amber-300/80 uppercase tracking-wider">
+                  <th class="py-2 pr-3">Game ID</th>
+                  <th class="py-2 pr-3">Token</th>
+                  <th class="py-2 pr-3">Players</th>
+                  <th class="py-2 pr-3">Events</th>
+                  <th class="py-2 pr-3">Status</th>
+                  <th class="py-2 text-right">Analyze</th>
+                </tr>
+              </thead>
+              <tbody id="admin-games-tbody" class="divide-y divide-amber-500/10"></tbody>
+            </table>
+          </div>
+          <div id="admin-games-empty" class="text-center py-6 text-xs text-amber-200/50 hidden">
+            No games recorded yet. Play a match to generate an event-sourced replay log.
+          </div>
+        </div>
+
+        <!-- Self-Hosting & Security Settings -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">⚙️ Server Security Settings</h4>
+            <div class="space-y-2.5">
+              <div>
+                <label class="block text-[11px] text-amber-200/70 mb-1">Change Admin PIN</label>
+                <div class="flex gap-2">
+                  <input id="admin-new-pin" type="password" placeholder="New PIN" class="flex-1 px-3 py-1.5 rounded-lg bg-stone-950 border border-amber-500/25 text-xs text-amber-100">
+                  <button id="save-pin-btn" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Save</button>
+                </div>
+              </div>
+              <div>
+                <label class="block text-[11px] text-amber-200/70 mb-1">WASM Token Secret Salt (Self-Hosting)</label>
+                <div class="flex gap-2">
+                  <input id="admin-secret-salt" type="text" class="flex-1 px-3 py-1.5 rounded-lg bg-stone-950 border border-amber-500/25 text-xs font-mono text-amber-100">
+                  <button id="save-salt-btn" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Update</button>
+                </div>
+                <p class="text-[10px] text-amber-200/50 mt-1">
+                  Tokens are cryptographically signed using the WASM hash + this salt, so invite links work even across separate devices on your static host!
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">🌐 Self-Hosting Guide</h4>
+            <p class="text-[11px] text-amber-200/75 leading-relaxed mb-2">
+              This entire 3D WASM game is a single self-contained HTML file. Upload it to Nginx, Apache, Cloudflare Pages, Vercel, or GitHub Pages.
+            </p>
+            <ul class="text-[11px] text-amber-200/65 space-y-1 list-disc list-inside">
+              <li>Issue a token above and click <strong>Link</strong> to copy a direct URL (<code>?token=CML-...</code>).</li>
+              <li>Players without a valid token cannot enter or start any game.</li>
+              <li>WASM binary is embedded inline (no MIME config needed).</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 3. IN-GAME HUD (HIDDEN UNTIL TOKEN IS VERIFIED)                       -->
+  <!-- ===================================================================== -->
+  <div id="game-hud" class="fixed inset-0 z-20 pointer-events-none hidden flex-col justify-between p-2.5 sm:p-4">
+    <!-- TOP BAR -->
+    <div class="flex flex-wrap items-start justify-between gap-2 pointer-events-auto">
+      <!-- Left: Brand, Leg Info & WASM Badge -->
+      <div class="desert-panel rounded-2xl px-3.5 py-2 flex items-center gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-display font-bold text-sm sm:text-base text-amber-300 tracking-wide">CAMEL UP v2</span>
+            <span id="wasm-hud-badge" class="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">WASM</span>
+          </div>
+          <div class="flex items-center gap-2 text-[11px] text-amber-200/80 mt-0.5">
+            <span>Leg <strong id="hud-leg-num" class="text-amber-300">1</strong></span>
+            <span>•</span>
+            <span>Dice left: <strong id="hud-dice-left" class="text-amber-300">5</strong>/5</span>
+          </div>
+        </div>
+        <div id="hud-dice-pills" class="hidden sm:flex items-center gap-1 pl-2 border-l border-amber-500/20"></div>
+      </div>
+
+      <!-- Center: Players Strip -->
+      <div id="hud-players-strip" class="desert-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2 overflow-x-auto max-w-full"></div>
+
+      <!-- Right: Controls -->
+      <div class="desert-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5">
+        <button id="btn-cam-reset" type="button" title="Reset Camera" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">🎥</button>
+        <button id="btn-sound-toggle" type="button" title="Toggle Sound" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">🔊</button>
+        <button id="btn-rules" type="button" title="Camel Up v2 Rules" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">📖</button>
+        <button id="btn-hud-admin" type="button" title="Admin Console" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs transition">🛡️</button>
+        <button id="btn-logout-token" type="button" title="Lock / Exit Session" class="px-2.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-semibold border border-rose-400/30 transition">
+          Exit
+        </button>
+      </div>
+    </div>
+
+    <!-- MIDDLE: Standings & Chronicle -->
+    <div class="flex justify-between items-center my-auto pointer-events-none">
+      <div class="desert-panel rounded-2xl p-2.5 pointer-events-auto hidden md:block w-44">
+        <div class="text-[10px] uppercase tracking-wider text-amber-300/80 font-bold mb-1.5 flex justify-between">
+          <span>Race Standings</span>
+          <span>Pos</span>
+        </div>
+        <div id="hud-standings" class="space-y-1 text-xs"></div>
+      </div>
+
+      <div class="desert-panel rounded-2xl p-2.5 pointer-events-auto hidden lg:flex flex-col w-60 max-h-52">
+        <div class="text-[10px] uppercase tracking-wider text-amber-300/80 font-bold mb-1.5">Desert Chronicle</div>
+        <div id="hud-log" class="flex-1 overflow-y-auto space-y-1 text-[11px] text-amber-100/85 pr-1"></div>
+      </div>
+    </div>
+
+    <!-- BOTTOM ACTION DOCK -->
+    <div class="flex flex-col items-center gap-2 pointer-events-auto">
+      <div id="turn-banner" class="px-4 py-1 rounded-full desert-panel text-xs font-semibold text-amber-200 flex items-center gap-2">
+        <span id="turn-indicator-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="turn-banner-text">Waiting to start...</span>
+      </div>
+
+      <div class="desert-panel rounded-2xl p-2 sm:p-2.5 flex flex-wrap items-center justify-center gap-2 w-full max-w-3xl">
+        <button id="act-roll" type="button" class="game-btn flex-1 min-w-[130px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500 flex items-center justify-center gap-1.5">
+          <span>🎲</span> Shake Pyramid <span class="text-[10px] bg-black/20 px-1.5 py-0.5 rounded-md">+1💰</span>
+        </button>
+
+        <button id="act-leg-bet" type="button" class="game-btn flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-sky-500 to-blue-700 flex items-center justify-center gap-1.5">
+          <span>🎟️</span> Leg Bet
+        </button>
+
+        <button id="act-desert-tile" type="button" class="game-btn flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-emerald-500 to-teal-700 flex items-center justify-center gap-1.5">
+          <span>🌴</span> Oasis / Mirage
+        </button>
+
+        <button id="act-race-bet" type="button" class="game-btn flex-1 min-w-[120px] px-3.5 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-purple-500 to-indigo-700 flex items-center justify-center gap-1.5">
+          <span>🏆</span> Overall Bet
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 4. INTERACTIVE ACTION SUB-MODALS (LEG BET / DESERT TILE / RACE BET)   -->
+  <!-- ===================================================================== -->
+  <div id="action-modal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
+    <div class="desert-panel rounded-3xl w-full max-w-md p-5 animate-slide-up">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="action-modal-title" class="font-display text-lg font-bold text-amber-200">Action</h3>
+        <button id="close-action-modal" type="button" class="px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-xs text-amber-200">✕</button>
+      </div>
+      <div id="action-modal-body" class="space-y-3"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 5. LEG SUMMARY / GAME OVER MODAL                                      -->
+  <!-- ===================================================================== -->
+  <div id="summary-modal" class="fixed inset-0 z-[60] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-lg p-6 text-center animate-slide-up">
+      <div id="summary-icon" class="text-5xl mb-2">🏆</div>
+      <h2 id="summary-title" class="font-display text-2xl font-extrabold text-amber-300 mb-1">Leg Complete!</h2>
+      <p id="summary-subtitle" class="text-xs text-amber-200/75 mb-4"></p>
+      <div id="summary-details" class="bg-black/35 rounded-2xl p-4 text-left text-xs space-y-2 max-h-60 overflow-y-auto mb-5 border border-amber-500/20"></div>
+      <button id="summary-continue-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+        Continue
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 6. RULES MODAL                                                        -->
+  <!-- ===================================================================== -->
+  <div id="rules-modal" class="fixed inset-0 z-[65] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-amber-500/20">
+        <h3 class="font-display text-lg font-bold text-amber-300">📖 Camel Up v2 Rules</h3>
+        <button id="close-rules-btn" type="button" class="px-2.5 py-1 rounded-lg bg-stone-800 text-xs text-amber-200">✕</button>
+      </div>
+      <div class="p-5 overflow-y-auto text-xs text-amber-100/85 space-y-3 leading-relaxed">
+        <p><strong class="text-amber-300">Goal:</strong> Earn the most Egyptian Pounds (💰) by betting on racing camels across legs and the overall race.</p>
+        <p><strong class="text-amber-300">Camels &amp; Stacking:</strong> 5 racing camels (Blue, Green, Yellow, Purple, Red) run <em>clockwise</em> around the 16-space track. When a camel moves, it carries every camel stacked on top of it and ALWAYS lands ON TOP of camels on its destination space.</p>
+        <p><strong class="text-amber-300">v2 Crazy Camels (Black &amp; White):</strong> Run <em>counter-clockwise</em>! One grey die in the pyramid moves either Black or White (1–3 spaces). If racing camels are riding on a crazy camel, they get carried backward!</p>
+        <p><strong class="text-amber-300">On Your Turn (Pick 1 Action):</strong></p>
+        <ul class="list-disc list-inside space-y-1 pl-1">
+          <li><strong>Shake Pyramid (+1💰):</strong> Roll a random die from the pyramid. A leg ends after 5 of the 6 dice have been rolled.</li>
+          <li><strong>Leg Bet:</strong> Take the top betting tile (5, 3, 2, or 2💰) for a racing camel. At leg end: 1st pays tile value, 2nd pays +1💰, 3rd–5th costs -1💰 (computed in WASM).</li>
+          <li><strong>Oasis (+1) / Mirage (-1):</strong> Place your desert tile on an empty, non-adjacent space (spaces 2–16). Earn +1💰 whenever a camel lands on it! Oasis pushes +1 space forward; Mirage pushes -1 space backward. Moving camels always land on top of any stack.</li>
+          <li><strong>Overall Race Bet:</strong> Secretly bet on the final Race Winner or Race Loser. Correct bets pay 8, 5, 3, 2, 1💰 in order placed; wrong bets cost -1💰.</li>
+        </ul>
+        <p><strong class="text-amber-300">3D Controls:</strong> Drag with mouse or finger to orbit the desert track. Scroll or pinch to zoom.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 7. ADMIN 3D REPLAY & EVENT-SOURCING ANALYZER HUD                      -->
+  <!-- ===================================================================== -->
+  <div id="replay-hud" class="fixed inset-0 z-[68] pointer-events-none hidden flex-col justify-between p-3 sm:p-4">
+    <div class="flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
+      <div class="desert-panel rounded-2xl px-4 py-2 flex items-center gap-3">
+        <span class="text-xl">🎞️</span>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-display font-bold text-sm text-sky-300">EVENT REPLAY ANALYZER</span>
+            <span id="replay-game-id" class="px-2 py-0.5 rounded bg-sky-500/20 text-sky-200 font-mono text-[10px]">GM-0000</span>
+          </div>
+          <div id="replay-meta" class="text-[11px] text-amber-200/75">Leg 1 • Move 0 / 0</div>
+        </div>
+      </div>
+
+      <div id="replay-players-strip" class="desert-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2 overflow-x-auto max-w-full"></div>
+
+      <div class="desert-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2">
+        <button id="replay-cam-reset" type="button" title="Reset Camera" class="p-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🎥</button>
+        <button id="replay-exit-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 text-xs font-bold border border-amber-400/40">
+          ← Back to Admin
+        </button>
+      </div>
+    </div>
+
+    <div class="flex justify-between items-center my-auto pointer-events-none">
+      <div class="desert-panel rounded-2xl p-3 pointer-events-auto hidden md:block w-48">
+        <div class="text-[10px] uppercase tracking-wider text-sky-300 font-bold mb-1.5 flex justify-between">
+          <span>Projected Standings</span>
+          <span>Pos</span>
+        </div>
+        <div id="replay-standings" class="space-y-1 text-xs"></div>
+      </div>
+
+      <div class="desert-panel rounded-2xl p-3 pointer-events-auto hidden lg:block w-72 max-h-64 overflow-y-auto">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[10px] uppercase tracking-wider text-sky-300 font-bold">Event Record</span>
+          <span id="replay-event-type" class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 font-mono text-[10px]">GAME_STARTED</span>
+        </div>
+        <p id="replay-event-summary" class="text-xs text-amber-100 mb-2 leading-relaxed"></p>
+        <pre id="replay-event-payload" class="text-[10px] font-mono bg-black/45 p-2 rounded-xl text-emerald-300/90 overflow-x-auto border border-amber-500/15"></pre>
+      </div>
+    </div>
+
+    <div class="flex flex-col items-center gap-2 pointer-events-auto">
+      <div class="desert-panel rounded-2xl p-3 sm:p-4 w-full max-w-3xl space-y-2.5">
+        <div class="flex items-center justify-between text-xs">
+          <span id="replay-bar-summary" class="text-amber-100 font-medium truncate pr-3">Move 0: Game Started</span>
+          <span id="replay-counter" class="font-mono text-sky-300 whitespace-nowrap">0 / 0</span>
+        </div>
+
+        <input id="replay-slider" type="range" min="0" max="0" value="0" class="w-full accent-amber-400 cursor-pointer h-2 bg-stone-800 rounded-lg">
+
+        <div class="flex items-center justify-center gap-2">
+          <button id="replay-first-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">⏮ Start</button>
+          <button id="replay-prev-btn" type="button" class="px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">◀ Prev</button>
+          <button id="replay-play-btn" type="button" class="game-btn px-5 py-1.5 rounded-xl text-xs font-bold text-stone-950 bg-gradient-to-b from-sky-300 to-sky-500">▶ Auto-Play</button>
+          <button id="replay-next-btn" type="button" class="px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">Next ▶</button>
+          <button id="replay-last-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">End ⏭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- APPLICATION SCRIPT: WASM ENGINE + TOKEN ADMIN + EVENT SOURCING + 3D   -->
+  <!-- ===================================================================== -->
+  <script>
+    (() => {
+      'use strict';
+
+      /* ===================================================================
+         SECTION 1: UI UTILITIES (TOASTS & CLIPBOARD)
+         =================================================================== */
+      function escapeHtml(str) {
+        return String(str == null ? '' : str).replace(/[&<>"']/g, (c) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+      }
+
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toast-container');
+        if (!container) return;
+        const colors = {
+          info: 'border-amber-400/40 text-amber-100',
+          success: 'border-emerald-400/50 text-emerald-200',
+          error: 'border-rose-400/50 text-rose-200'
+        };
+        const icons = { info: '✨', success: '✅', error: '⚠️' };
+        const el = document.createElement('div');
+        el.className = `desert-panel rounded-2xl px-4 py-2.5 text-xs font-semibold flex items-center gap-2 animate-slide-up border ${colors[type] || colors.info}`;
+        el.innerHTML = `<span>${icons[type] || '✨'}</span><span>${message}</span>`;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.25s ease';
+          setTimeout(() => el.remove(), 260);
+        }, 2800);
+      }
+
+      function copyToClipboard(text, label = 'Copied') {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast(`${label} copied to clipboard!`, 'success');
+        } catch (err) {
+          showToast('Could not copy automatically.', 'error');
+        }
+      }
+
+      /* ===================================================================
+         SECTION 2: EMBEDDED WEBASSEMBLY (WASM) CORE ENGINE
+         Exports:
+           - next_rand(seed: i32) -> i32  (xorshift32 PRNG)
+           - hash_step(acc: i32, byte: i32) -> i32 (FNV-1a token signing)
+           - leg_payout(rank: i32, tile_val: i32) -> i32 (Camel Up v2 scoring)
+         =================================================================== */
+      const WASM_BYTES = new Uint8Array([
+        // Magic + Version
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        // Type Section (id=1): 2 types -> (i32)->i32 and (i32,i32)->i32
+        0x01, 0x0c, 0x02,
+        0x60, 0x01, 0x7f, 0x01, 0x7f,
+        0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+        // Function Section (id=3): 3 functions -> type 0, type 1, type 1
+        0x03, 0x04, 0x03, 0x00, 0x01, 0x01,
+        // Export Section (id=7): next_rand, hash_step, leg_payout
+        0x07, 0x26, 0x03,
+        0x09, 0x6e, 0x65, 0x78, 0x74, 0x5f, 0x72, 0x61, 0x6e, 0x64, 0x00, 0x00,
+        0x09, 0x68, 0x61, 0x73, 0x68, 0x5f, 0x73, 0x74, 0x65, 0x70, 0x00, 0x01,
+        0x0a, 0x6c, 0x65, 0x67, 0x5f, 0x70, 0x61, 0x79, 0x6f, 0x75, 0x74, 0x00, 0x02,
+        // Code Section (id=10): 3 function bodies
+        0x0a, 0x45, 0x03,
+        // Body 0: next_rand(x)
+        0x1a, 0x00,
+        0x20, 0x00, 0x20, 0x00, 0x41, 0x0d, 0x74, 0x73, 0x22, 0x00,
+        0x20, 0x00, 0x41, 0x11, 0x76, 0x73, 0x22, 0x00,
+        0x20, 0x00, 0x41, 0x05, 0x74, 0x73, 0x0b,
+        // Body 1: hash_step(acc, byte)
+        0x0d, 0x00,
+        0x20, 0x00, 0x20, 0x01, 0x73,
+        0x41, 0x93, 0x83, 0x80, 0x08,
+        0x6c, 0x0b,
+        // Body 2: leg_payout(rank, tile_val)
+        0x1a, 0x00,
+        0x20, 0x00, 0x41, 0x01, 0x46, 0x04, 0x7f,
+        0x20, 0x01, 0x05,
+        0x20, 0x00, 0x41, 0x02, 0x46, 0x04, 0x7f,
+        0x41, 0x01, 0x05, 0x41, 0x7f,
+        0x0b, 0x0b, 0x0b
+      ]);
+
+      const WasmCore = {
+        ready: false,
+        exports: null,
+        seed: (Date.now() ^ 0x5f3759df) >>> 0 || 2463534242,
+
+        async init() {
+          try {
+            const result = await WebAssembly.instantiate(WASM_BYTES);
+            this.exports = result.instance.exports;
+            this.ready = true;
+            const statusEl = document.getElementById('wasm-status-gate');
+            if (statusEl) statusEl.textContent = 'WASM Core Active';
+          } catch (err) {
+            console.warn('WASM fallback mode:', err);
+            this.ready = false;
+            const statusEl = document.getElementById('wasm-status-gate');
+            if (statusEl) statusEl.textContent = 'JS Fallback Core';
+          }
+        },
+
+        nextInt(max) {
+          if (max <= 0) return 0;
+          if (this.exports) {
+            this.seed = this.exports.next_rand(this.seed) >>> 0;
+          } else {
+            let x = this.seed;
+            x ^= x << 13;
+            x ^= x >>> 17;
+            x ^= x << 5;
+            this.seed = x >>> 0;
+          }
+          return this.seed % max;
+        },
+
+        hashString(str) {
+          let acc = 0x811c9dc5 | 0;
+          for (let i = 0; i < str.length; i++) {
+            const c = str.charCodeAt(i) & 0xff;
+            if (this.exports) {
+              acc = this.exports.hash_step(acc, c);
+            } else {
+              acc = Math.imul(acc ^ c, 16777619);
+            }
+          }
+          return (acc >>> 0);
+        },
+
+        calcLegPayout(rank, tileVal) {
+          if (this.exports) {
+            return this.exports.leg_payout(rank, tileVal);
+          }
+          return rank === 1 ? tileVal : (rank === 2 ? 1 : -1);
+        }
+      };
+
+      /* ===================================================================
+         SECTION 3: PROCEDURAL SOUND EFFECTS (TONE.JS)
+         =================================================================== */
+      const SoundFX = {
+        enabled: true,
+        synth: null,
+
+        ensureSynth() {
+          if (!this.enabled || typeof Tone === 'undefined') return null;
+          try {
+            if (Tone.context.state !== 'running') Tone.start();
+            if (!this.synth) {
+              this.synth = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: 'triangle' },
+                envelope: { attack: 0.01, decay: 0.14, sustain: 0.05, release: 0.25 }
+              }).toDestination();
+              this.synth.volume.value = -10;
+            }
+            return this.synth;
+          } catch {
+            return null;
+          }
+        },
+
+        playDice() {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const now = Tone.now();
+          s.triggerAttackRelease('C4', '32n', now);
+          s.triggerAttackRelease('E4', '32n', now + 0.06);
+          s.triggerAttackRelease('G4', '16n', now + 0.12);
+        },
+
+        playHop(steps = 1) {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const notes = ['D4', 'F4', 'A4'];
+          const now = Tone.now();
+          for (let i = 0; i < Math.min(steps, 3); i++) {
+            s.triggerAttackRelease(notes[i], '16n', now + i * 0.1);
+          }
+        },
+
+        playCoin() {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const now = Tone.now();
+          s.triggerAttackRelease('B5', '32n', now);
+          s.triggerAttackRelease('E6', '16n', now + 0.07);
+        },
+
+        playFanfare() {
+          const s = this.ensureSynth();
+          if (!s) return;
+          const now = Tone.now();
+          s.triggerAttackRelease(['C4', 'E4', 'G4'], '8n', now);
+          s.triggerAttackRelease(['E4', 'G4', 'C5'], '4n', now + 0.18);
+        }
+      };
+
+      /* ===================================================================
+         SECTION 4: TOKEN GATE & ADMIN CONSOLE MANAGER
+         =================================================================== */
+      const STORAGE_KEYS = {
+        TOKENS: 'camelup_v2_tokens_v1',
+        PIN: 'camelup_v2_admin_pin_v1',
+        SALT: 'camelup_v2_wasm_salt_v1',
+        EVENTS: 'camelup_v2_event_logs_v1'
+      };
+
+      const TokenManager = {
+        activeToken: null,
+        adminUnlocked: false,
+
+        getAdminPin() {
+          return localStorage.getItem(STORAGE_KEYS.PIN) || '1234';
+        },
+        setAdminPin(pin) {
+          localStorage.setItem(STORAGE_KEYS.PIN, pin);
+        },
+
+        getSalt() {
+          return localStorage.getItem(STORAGE_KEYS.SALT) || 'CAMEL-UP-V2-DESERT-SALT';
+        },
+        setSalt(salt) {
+          localStorage.setItem(STORAGE_KEYS.SALT, salt);
+        },
+
+        getTokens() {
+          try {
+            return JSON.parse(localStorage.getItem(STORAGE_KEYS.TOKENS) || '[]');
+          } catch {
+            return [];
+          }
+        },
+        saveTokens(list) {
+          localStorage.setItem(STORAGE_KEYS.TOKENS, JSON.stringify(list));
+        },
+
+        signPayload(payloadPart) {
+          const h = WasmCore.hashString(`${payloadPart}:${this.getSalt()}`);
+          return h.toString(36).toUpperCase().padStart(4, '0').slice(-4);
+        },
+
+        issueToken(label, maxUses, expiryHours) {
+          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          let part = '';
+          for (let i = 0; i < 4; i++) {
+            part += chars[WasmCore.nextInt(chars.length)];
+          }
+          const sig = this.signPayload(part);
+          const code = `CML-${part}-${sig}`;
+          const now = Date.now();
+          const record = {
+            code,
+            label: (label || 'Guest Table').trim(),
+            maxUses: parseInt(maxUses, 10) || 5,
+            usedCount: 0,
+            createdAt: now,
+            expiresAt: expiryHours > 0 ? now + expiryHours * 3600 * 1000 : 0,
+            revoked: false
+          };
+          const list = this.getTokens();
+          list.unshift(record);
+          this.saveTokens(list);
+          return record;
+        },
+
+        verifyAndConsume(rawCode) {
+          const code = (rawCode || '').trim().toUpperCase();
+          const match = /^CML-([A-Z0-9]{4})-([A-Z0-9]{4})$/.exec(code);
+          if (!match) {
+            return { ok: false, reason: 'Invalid format. Expected CML-XXXX-XXXX.' };
+          }
+          const [, part, sig] = match;
+          const expectedSig = this.signPayload(part);
+          if (sig !== expectedSig) {
+            return { ok: false, reason: 'WASM cryptographic signature mismatch.' };
+          }
+
+          const list = this.getTokens();
+          const existing = list.find(t => t.code === code);
+          if (existing) {
+            if (existing.revoked) return { ok: false, reason: 'This token has been revoked by the Admin.' };
+            if (existing.expiresAt && Date.now() > existing.expiresAt) return { ok: false, reason: 'This token has expired.' };
+            if (existing.usedCount >= existing.maxUses) return { ok: false, reason: 'This token has reached its max uses.' };
+            existing.usedCount += 1;
+            this.saveTokens(list);
+            this.activeToken = existing;
+            return { ok: true, token: existing };
+          }
+
+          // Cross-device static-host token: valid WASM signature with matching salt
+          const guestToken = { code, label: 'Signed Invite Link', maxUses: 9999, usedCount: 1, revoked: false };
+          this.activeToken = guestToken;
+          return { ok: true, token: guestToken };
+        },
+
+        revokeToken(code) {
+          const list = this.getTokens();
+          const t = list.find(x => x.code === code);
+          if (t) {
+            t.revoked = true;
+            this.saveTokens(list);
+          }
+        },
+
+        purgeInactive() {
+          const now = Date.now();
+          const active = this.getTokens().filter(t => !t.revoked && (!t.expiresAt || now <= t.expiresAt) && t.usedCount < t.maxUses);
+          this.saveTokens(active);
+        }
+      };
+
+      /* ===================================================================
+         SECTION 5: 3D THREE.JS DESERT ARENA & ARTICULATED CAMELS
+         =================================================================== */
+      const CAMEL_DEFS = [
+        { id: 'blue',   name: 'Blue',   hex: 0x2563eb, css: '#3b82f6', crazy: false },
+        { id: 'green',  name: 'Green',  hex: 0x16a34a, css: '#22c55e', crazy: false },
+        { id: 'yellow', name: 'Yellow', hex: 0xeab308, css: '#facc15', crazy: false },
+        { id: 'purple', name: 'Purple', hex: 0x9333ea, css: '#a855f7', crazy: false },
+        { id: 'red',    name: 'Red',    hex: 0xdc2626, css: '#ef4444', crazy: false },
+        { id: 'black',  name: 'Black',  hex: 0x1f2937, css: '#374151', crazy: true  },
+        { id: 'white',  name: 'White',  hex: 0xf3f4f6, css: '#e5e7eb', crazy: true  }
+      ];
+
+      const Scene3D = {
+        ready: false,
+        scene: null,
+        camera: null,
+        renderer: null,
+        camelMeshes: {},
+        camelTargets: {},
+        tileMeshes: {},
+        rolledDiceMeshes: [],
+        palms: [],
+        pyramidGroup: null,
+        flyingDie: null,
+        spaceCoords: [],
+        orbit: {
+          theta: 0.65,
+          phi: 0.92,
+          radius: 21,
+          autoRotate: true,
+          dragging: false,
+          lastX: 0,
+          lastY: 0,
+          pinchDist: 0
+        },
+
+        init() {
+          try {
+            if (typeof THREE === 'undefined') return;
+            const container = document.getElementById('canvas-container');
+            this.scene = new THREE.Scene();
+            this.scene.background = new THREE.Color(0x1f140b);
+            this.scene.fog = new THREE.FogExp2(0x2a1b0e, 0.014);
+
+            this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 160);
+            if (window.innerWidth < 640) { this.orbit.radius = 27; this.orbit.phi = 0.86; }
+            this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+            this.renderer.shadowMap.enabled = true;
+            this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(this.renderer.domElement);
+
+            // Golden-hour desert lighting
+            const hemi = new THREE.HemisphereLight(0xffe7b8, 0x5c3a1e, 0.85);
+            this.scene.add(hemi);
+
+            const sun = new THREE.DirectionalLight(0xffd28a, 1.35);
+            sun.position.set(16, 26, 14);
+            sun.castShadow = true;
+            sun.shadow.mapSize.width = 2048;
+            sun.shadow.mapSize.height = 2048;
+            sun.shadow.camera.near = 5;
+            sun.shadow.camera.far = 70;
+            const d = 16;
+            sun.shadow.camera.left = -d;
+            sun.shadow.camera.right = d;
+            sun.shadow.camera.top = d;
+            sun.shadow.camera.bottom = -d;
+            this.scene.add(sun);
+
+            const rim = new THREE.DirectionalLight(0x60a5fa, 0.35);
+            rim.position.set(-14, 10, -16);
+            this.scene.add(rim);
+
+            this.buildDesertGround();
+            this.buildTrackSpaces();
+            this.buildPyramid();
+            this.buildPalms();
+            this.buildCamels();
+            this.bindControls();
+            this.updateCameraPos();
+
+            window.addEventListener('resize', () => this.onResize());
+            this.ready = true;
+          } catch (err) {
+            console.warn('3D scene initialization failed:', err);
+          }
+        },
+
+        buildDesertGround() {
+          const groundGeo = new THREE.PlaneGeometry(110, 110, 28, 28);
+          const pos = groundGeo.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i);
+            const y = pos.getY(i);
+            const dist = Math.hypot(x, y);
+            if (dist > 11.5) {
+              const dune = Math.sin(x * 0.18) * Math.cos(y * 0.16) * 1.15 + Math.sin((x + y) * 0.08) * 0.6;
+              pos.setZ(i, dune * Math.min(1, (dist - 11.5) / 8));
+            }
+          }
+          groundGeo.computeVertexNormals();
+          const groundMat = new THREE.MeshStandardMaterial({ color: 0xd29c59, roughness: 0.92, metalness: 0.02 });
+          const ground = new THREE.Mesh(groundGeo, groundMat);
+          ground.rotation.x = -Math.PI / 2;
+          ground.position.y = -0.15;
+          ground.receiveShadow = true;
+          this.scene.add(ground);
+
+          // Inner board pedestal
+          const board = new THREE.Mesh(
+            new THREE.CylinderGeometry(10.6, 11.2, 0.3, 48),
+            new THREE.MeshStandardMaterial({ color: 0xb97c3e, roughness: 0.85 })
+          );
+          board.position.y = -0.1;
+          board.receiveShadow = true;
+          this.scene.add(board);
+        },
+
+        buildTrackSpaces() {
+          const radius = 7.4;
+          for (let i = 0; i < 16; i++) {
+            const angle = (i / 16) * Math.PI * 2 - Math.PI / 2;
+            const x = Math.cos(angle) * radius;
+            const z = Math.sin(angle) * radius;
+            // Clockwise tangent direction
+            const heading = -angle;
+            this.spaceCoords.push({ x, z, angle, heading });
+
+            // Sandstone tile with space number canvas texture
+            const c = document.createElement('canvas');
+            c.width = 128; c.height = 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = i === 0 ? '#f59e0b' : (i === 15 ? '#b45309' : (i % 2 === 0 ? '#e7c188' : '#d8ae70'));
+            ctx.fillRect(0, 0, 128, 128);
+            ctx.strokeStyle = '#78350f';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(4, 4, 120, 120);
+            ctx.fillStyle = i === 0 || i === 15 ? '#ffffff' : '#451a03';
+            ctx.font = 'bold 48px Cinzel, serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(i + 1), 64, 66);
+
+            const tex = new THREE.CanvasTexture(c);
+            const tile = new THREE.Mesh(
+              new THREE.BoxGeometry(2.15, 0.24, 2.15),
+              new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8 })
+            );
+            tile.position.set(x, 0.08, z);
+            tile.rotation.y = -angle;
+            tile.receiveShadow = true;
+            tile.castShadow = true;
+            this.scene.add(tile);
+          }
+
+          // Finish line arch between space 16 and 1
+          const finishAngle = (-0.5 / 16) * Math.PI * 2 - Math.PI / 2;
+          const archGroup = new THREE.Group();
+          const pillarMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 });
+          const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.2, 10), pillarMat);
+          p1.position.set(0, 1.6, -1.25);
+          const p2 = p1.clone();
+          p2.position.z = 1.25;
+          const banner = new THREE.Mesh(
+            new THREE.BoxGeometry(0.18, 0.45, 2.8),
+            new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.3 })
+          );
+          banner.position.set(0, 3.05, 0);
+          archGroup.add(p1, p2, banner);
+          archGroup.position.set(Math.cos(finishAngle) * radius, 0, Math.sin(finishAngle) * radius);
+          archGroup.rotation.y = -finishAngle + Math.PI / 2;
+          this.scene.add(archGroup);
+        },
+
+        buildPyramid() {
+          this.pyramidGroup = new THREE.Group();
+          const mat = new THREE.MeshStandardMaterial({ color: 0xd9a05b, roughness: 0.72, metalness: 0.05 });
+          const tiers = [
+            { size: 4.4, h: 0.65, y: 0.35 },
+            { size: 3.4, h: 0.65, y: 1.0 },
+            { size: 2.4, h: 0.65, y: 1.65 },
+            { size: 1.4, h: 0.65, y: 2.3 }
+          ];
+          tiers.forEach(t => {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(t.size, t.h, t.size), mat);
+            m.position.y = t.y;
+            m.castShadow = true;
+            m.receiveShadow = true;
+            this.pyramidGroup.add(m);
+          });
+          // Golden capstone
+          const cap = new THREE.Mesh(
+            new THREE.ConeGeometry(0.85, 0.95, 4),
+            new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.28, metalness: 0.65 })
+          );
+          cap.position.y = 3.08;
+          cap.rotation.y = Math.PI / 4;
+          cap.castShadow = true;
+          this.pyramidGroup.add(cap);
+          this.scene.add(this.pyramidGroup);
+
+          // Dice staging rug near pyramid
+          const rug = new THREE.Mesh(
+            new THREE.BoxGeometry(4.4, 0.08, 1.1),
+            new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.9 })
+          );
+          rug.position.set(1.2, 0.08, 3.3);
+          rug.receiveShadow = true;
+          this.scene.add(rug);
+        },
+
+        buildPalms() {
+          const spots = [
+            [-11, -8], [12, -7], [-12, 9], [11, 10], [0, -13], [14, 1], [-14, 0]
+          ];
+          const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+          const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7d32, roughness: 0.75 });
+          spots.forEach(([x, z], idx) => {
+            const g = new THREE.Group();
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 4.2, 8), trunkMat);
+            trunk.position.y = 2.1;
+            trunk.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.08;
+            trunk.castShadow = true;
+            g.add(trunk);
+
+            const crown = new THREE.Group();
+            crown.position.set(trunk.rotation.z * -2, 4.15, 0);
+            for (let f = 0; f < 6; f++) {
+              const frond = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.2, 5), leafMat);
+              frond.rotation.z = Math.PI / 2.4;
+              frond.rotation.y = (f / 6) * Math.PI * 2;
+              frond.position.set(Math.cos(frond.rotation.y) * 0.85, -0.1, -Math.sin(frond.rotation.y) * 0.85);
+              frond.castShadow = true;
+              crown.add(frond);
+            }
+            g.add(crown);
+            g.position.set(x, -0.1, z);
+            this.scene.add(g);
+            this.palms.push({ crown, phase: idx * 1.1 });
+          });
+        },
+
+        createCamelMesh(def) {
+          const group = new THREE.Group();
+          const bodyMat = new THREE.MeshStandardMaterial({ color: def.hex, roughness: 0.45, metalness: 0.1 });
+          const saddleMat = new THREE.MeshStandardMaterial({
+            color: def.crazy ? 0xf59e0b : 0xfef3c7,
+            roughness: 0.6
+          });
+
+          // Torso
+          const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.44, 1.12), bodyMat);
+          torso.position.y = 0.56;
+          torso.castShadow = true;
+          group.add(torso);
+
+          // Hump
+          const hump = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.52), bodyMat);
+          hump.position.set(0, 0.86, -0.05);
+          hump.castShadow = true;
+          group.add(hump);
+
+          // Decorative saddle blanket
+          const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.14, 0.56), saddleMat);
+          saddle.position.set(0, 0.72, -0.05);
+          group.add(saddle);
+
+          // Neck & Head (facing +Z local)
+          const neck = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.52, 0.24), bodyMat);
+          neck.position.set(0, 0.88, 0.55);
+          neck.rotation.x = 0.25;
+          neck.castShadow = true;
+          group.add(neck);
+
+          const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.42), bodyMat);
+          head.position.set(0, 1.14, 0.74);
+          head.castShadow = true;
+          group.add(head);
+
+          // 4 Legs
+          const legGeo = new THREE.BoxGeometry(0.14, 0.44, 0.14);
+          [[-0.22, 0.36], [0.22, 0.36], [-0.22, -0.36], [0.22, -0.36]].forEach(([lx, lz]) => {
+            const leg = new THREE.Mesh(legGeo, bodyMat);
+            leg.position.set(lx, 0.22, lz);
+            leg.castShadow = true;
+            group.add(leg);
+          });
+
+          return group;
+        },
+
+        buildCamels() {
+          CAMEL_DEFS.forEach((def, idx) => {
+            const mesh = this.createCamelMesh(def);
+            const sp = this.spaceCoords[idx % 16];
+            mesh.position.set(sp.x, 0.22, sp.z);
+            this.scene.add(mesh);
+            this.camelMeshes[def.id] = mesh;
+            this.camelTargets[def.id] = {
+              x: sp.x, y: 0.22, z: sp.z, rotY: sp.heading + (def.crazy ? Math.PI : 0)
+            };
+          });
+        },
+
+        syncCamels(stacks, instant = false) {
+          if (!this.ready) return;
+          for (let s = 0; s < 16; s++) {
+            const sp = this.spaceCoords[s];
+            const stack = stacks[s] || [];
+            stack.forEach((camelId, heightIdx) => {
+              const def = CAMEL_DEFS.find(c => c.id === camelId);
+              const target = {
+                x: sp.x,
+                y: 0.22 + heightIdx * 0.96,
+                z: sp.z,
+                rotY: sp.heading + (def && def.crazy ? Math.PI : 0)
+              };
+              this.camelTargets[camelId] = target;
+              const mesh = this.camelMeshes[camelId];
+              if (mesh && instant) {
+                mesh.position.set(target.x, target.y, target.z);
+                mesh.rotation.y = target.rotY;
+              }
+            });
+          }
+        },
+
+        syncDesertTiles(desertTiles) {
+          if (!this.ready) return;
+          Object.values(this.tileMeshes).forEach(m => this.scene.remove(m));
+          this.tileMeshes = {};
+
+          Object.entries(desertTiles || {}).forEach(([spaceKey, tile]) => {
+            const s = parseInt(spaceKey, 10);
+            const sp = this.spaceCoords[s];
+            if (!sp) return;
+            const isOasis = tile.type === 'oasis';
+            const group = new THREE.Group();
+            const plate = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.82, 0.88, 0.14, 18),
+              new THREE.MeshStandardMaterial({
+                color: isOasis ? 0x10b981 : 0xe11d48,
+                emissive: isOasis ? 0x064e3b : 0x4c0519,
+                roughness: 0.4
+              })
+            );
+            plate.position.y = 0.24;
+            group.add(plate);
+            group.position.set(sp.x, 0, sp.z);
+            this.scene.add(group);
+            this.tileMeshes[s] = group;
+          });
+        },
+
+        triggerDieRollVisual(colorHex, value, slotIndex) {
+          if (!this.ready) return;
+          const c = document.createElement('canvas');
+          c.width = 64; c.height = 64;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#' + colorHex.toString(16).padStart(6, '0');
+          ctx.fillRect(0, 0, 64, 64);
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(2, 2, 60, 60);
+          ctx.fillStyle = (colorHex === 0xf3f4f6 || colorHex === 0xeab308) ? '#111827' : '#ffffff';
+          ctx.font = 'bold 38px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(value), 32, 34);
+
+          const tex = new THREE.CanvasTexture(c);
+          const die = new THREE.Mesh(
+            new THREE.BoxGeometry(0.62, 0.62, 0.62),
+            new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 })
+          );
+          die.castShadow = true;
+          die.position.set(0, 3.6, 0);
+          this.scene.add(die);
+          this.rolledDiceMeshes.push(die);
+
+          const slotX = -0.4 + slotIndex * 0.8;
+          this.flyingDie = {
+            mesh: die,
+            t: 0,
+            target: new THREE.Vector3(slotX, 0.48, 3.3)
+          };
+        },
+
+        clearRolledDice() {
+          if (!this.ready) return;
+          this.rolledDiceMeshes.forEach(m => this.scene.remove(m));
+          this.rolledDiceMeshes = [];
+          this.flyingDie = null;
+        },
+
+        syncRolledDice(rolledDiceHistory) {
+          if (!this.ready) return;
+          this.clearRolledDice();
+          (rolledDiceHistory || []).forEach((d, idx) => {
+            const c = document.createElement('canvas');
+            c.width = 64; c.height = 64;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#' + d.colorHex.toString(16).padStart(6, '0');
+            ctx.fillRect(0, 0, 64, 64);
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(2, 2, 60, 60);
+            ctx.fillStyle = (d.colorHex === 0xf3f4f6 || d.colorHex === 0xeab308) ? '#111827' : '#ffffff';
+            ctx.font = 'bold 38px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(d.value), 32, 34);
+
+            const tex = new THREE.CanvasTexture(c);
+            const die = new THREE.Mesh(
+              new THREE.BoxGeometry(0.62, 0.62, 0.62),
+              new THREE.MeshStandardMaterial({ map: tex, roughness: 0.35 })
+            );
+            die.castShadow = true;
+            die.position.set(-0.4 + idx * 0.8, 0.48, 3.3);
+            this.scene.add(die);
+            this.rolledDiceMeshes.push(die);
+          });
+        },
+
+        updateCameraPos() {
+          if (!this.camera) return;
+          const { theta, phi, radius } = this.orbit;
+          this.camera.position.set(
+            radius * Math.sin(phi) * Math.sin(theta),
+            radius * Math.cos(phi),
+            radius * Math.sin(phi) * Math.cos(theta)
+          );
+          this.camera.lookAt(0, 0.8, 0);
+        },
+
+        resetCamera() {
+          this.orbit.theta = 0.65;
+          this.orbit.phi = 0.92;
+          this.orbit.radius = window.innerWidth < 640 ? 27 : 21;
+          this.updateCameraPos();
+        },
+
+        bindControls() {
+          const dom = this.renderer.domElement;
+          dom.addEventListener('mousedown', e => {
+            this.orbit.dragging = true;
+            this.orbit.autoRotate = false;
+            this.orbit.lastX = e.clientX;
+            this.orbit.lastY = e.clientY;
+          });
+          window.addEventListener('mouseup', () => { this.orbit.dragging = false; });
+          window.addEventListener('mousemove', e => {
+            if (!this.orbit.dragging) return;
+            const dx = e.clientX - this.orbit.lastX;
+            const dy = e.clientY - this.orbit.lastY;
+            this.orbit.lastX = e.clientX;
+            this.orbit.lastY = e.clientY;
+            this.orbit.theta -= dx * 0.0065;
+            this.orbit.phi = Math.max(0.32, Math.min(1.38, this.orbit.phi - dy * 0.0055));
+            this.updateCameraPos();
+          });
+          dom.addEventListener('wheel', e => {
+            e.preventDefault();
+            this.orbit.radius = Math.max(11, Math.min(34, this.orbit.radius + e.deltaY * 0.015));
+            this.updateCameraPos();
+          }, { passive: false });
+
+          // Touch orbit & pinch zoom
+          dom.addEventListener('touchstart', e => {
+            this.orbit.autoRotate = false;
+            if (e.touches.length === 1) {
+              this.orbit.dragging = true;
+              this.orbit.lastX = e.touches[0].clientX;
+              this.orbit.lastY = e.touches[0].clientY;
+            } else if (e.touches.length === 2) {
+              this.orbit.dragging = false;
+              this.orbit.pinchDist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+              );
+            }
+          }, { passive: true });
+          dom.addEventListener('touchmove', e => {
+            if (e.touches.length === 1 && this.orbit.dragging) {
+              const dx = e.touches[0].clientX - this.orbit.lastX;
+              const dy = e.touches[0].clientY - this.orbit.lastY;
+              this.orbit.lastX = e.touches[0].clientX;
+              this.orbit.lastY = e.touches[0].clientY;
+              this.orbit.theta -= dx * 0.007;
+              this.orbit.phi = Math.max(0.32, Math.min(1.38, this.orbit.phi - dy * 0.006));
+              this.updateCameraPos();
+            } else if (e.touches.length === 2) {
+              const dist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+              );
+              this.orbit.radius = Math.max(11, Math.min(34, this.orbit.radius - (dist - this.orbit.pinchDist) * 0.04));
+              this.orbit.pinchDist = dist;
+              this.updateCameraPos();
+            }
+          }, { passive: true });
+          dom.addEventListener('touchend', () => { this.orbit.dragging = false; });
+        },
+
+        onResize() {
+          if (!this.camera || !this.renderer) return;
+          this.camera.aspect = window.innerWidth / window.innerHeight;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(window.innerWidth, window.innerHeight);
+        },
+
+        tick(timeSec) {
+          if (!this.ready) return;
+          if (this.orbit.autoRotate) {
+            this.orbit.theta += 0.0022;
+            this.updateCameraPos();
+          }
+
+          // Sway palm crowns gently
+          this.palms.forEach(p => {
+            p.crown.rotation.z = Math.sin(timeSec * 1.4 + p.phase) * 0.06;
+          });
+
+          // Smooth camel interpolation
+          Object.keys(this.camelMeshes).forEach(id => {
+            const m = this.camelMeshes[id];
+            const t = this.camelTargets[id];
+            if (!t) return;
+            m.position.x += (t.x - m.position.x) * 0.14;
+            m.position.y += (t.y - m.position.y) * 0.16;
+            m.position.z += (t.z - m.position.z) * 0.14;
+            let diff = t.rotY - m.rotation.y;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            m.rotation.y += diff * 0.14;
+          });
+
+          // Flying die arc
+          if (this.flyingDie) {
+            this.flyingDie.t = Math.min(1, this.flyingDie.t + 0.05);
+            const u = this.flyingDie.t;
+            const m = this.flyingDie.mesh;
+            m.position.x = THREE.MathUtils.lerp(0, this.flyingDie.target.x, u);
+            m.position.z = THREE.MathUtils.lerp(0, this.flyingDie.target.z, u);
+            m.position.y = THREE.MathUtils.lerp(3.6, this.flyingDie.target.y, u) + Math.sin(u * Math.PI) * 1.6;
+            m.rotation.x = (1 - u) * Math.PI * 3;
+            m.rotation.z = (1 - u) * Math.PI * 2;
+            if (u >= 1) {
+              m.rotation.set(0, 0, 0);
+              this.flyingDie = null;
+            }
+          }
+
+          this.renderer.render(this.scene, this.camera);
+        }
+      };
+
+      /* ===================================================================
+         SECTION 6: EVENT SOURCING STORE, DETERMINISTIC REDUCER & GAME ENGINE
+         =================================================================== */
+      const RACING_IDS = ['blue', 'green', 'yellow', 'purple', 'red'];
+
+      const EventStore = {
+        getAllGames() {
+          try {
+            return JSON.parse(localStorage.getItem(STORAGE_KEYS.EVENTS) || '[]');
+          } catch {
+            return [];
+          }
+        },
+        saveAllGames(games) {
+          localStorage.setItem(STORAGE_KEYS.EVENTS, JSON.stringify(games.slice(0, 30)));
+        },
+        createGame(tokenCode, playerNames) {
+          const id = 'GM-' + Date.now().toString(36).toUpperCase().slice(-4) + '-' + (100 + WasmCore.nextInt(900));
+          const record = {
+            id,
+            tokenCode,
+            playerNames,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            status: 'IN_PROGRESS',
+            winnerName: null,
+            events: []
+          };
+          const all = this.getAllGames();
+          all.unshift(record);
+          this.saveAllGames(all);
+          return record;
+        },
+        appendEvent(gameId, event, metaPatch = null) {
+          const all = this.getAllGames();
+          const g = all.find(x => x.id === gameId);
+          if (!g) return;
+          g.events.push(event);
+          g.updatedAt = Date.now();
+          if (metaPatch) Object.assign(g, metaPatch);
+          this.saveAllGames(all);
+        },
+        getGame(gameId) {
+          return this.getAllGames().find(x => x.id === gameId) || null;
+        },
+        deleteGame(gameId) {
+          const all = this.getAllGames().filter(x => x.id !== gameId);
+          this.saveAllGames(all);
+        }
+      };
+
+      const GameReducer = {
+        createEmptyState() {
+          return {
+            leg: 1,
+            players: [],
+            currentPlayerIdx: 0,
+            stacks: Array.from({ length: 16 }, () => []),
+            pyramidDice: [...RACING_IDS, 'crazy'],
+            rolledCount: 0,
+            rolledDiceHistory: [],
+            legTiles: {},
+            desertTiles: {},
+            overallWinnerBets: [],
+            overallLoserBets: [],
+            raceFinished: false,
+            winnerCamelId: null,
+            lastOutcomeLines: [],
+            logs: []
+          };
+        },
+
+        cloneState(s) {
+          return JSON.parse(JSON.stringify(s));
+        },
+
+        getStandings(stacks) {
+          const order = [];
+          for (let s = 15; s >= 0; s--) {
+            const stack = stacks[s];
+            for (let h = stack.length - 1; h >= 0; h--) {
+              if (RACING_IDS.includes(stack[h])) {
+                order.push({ id: stack[h], space: s + 1 });
+              }
+            }
+          }
+          return order;
+        },
+
+        findCamel(stacks, camelId) {
+          for (let s = 0; s < 16; s++) {
+            const idx = stacks[s].indexOf(camelId);
+            if (idx !== -1) return { space: s, height: idx };
+          }
+          return null;
+        },
+
+        resetLegOnState(state) {
+          state.pyramidDice = [...RACING_IDS, 'crazy'];
+          state.rolledCount = 0;
+          state.rolledDiceHistory = [];
+          state.legTiles = {};
+          RACING_IDS.forEach(id => { state.legTiles[id] = [5, 3, 2, 2]; });
+          state.desertTiles = {};
+          state.players.forEach(p => {
+            p.legBets = [];
+            p.pyramidTickets = 0;
+          });
+        },
+
+        apply(prevState, event) {
+          const state = prevState ? this.cloneState(prevState) : this.createEmptyState();
+          const p = event.payload || {};
+
+          switch (event.type) {
+            case 'GAME_STARTED': {
+              state.leg = 1;
+              state.currentPlayerIdx = 0;
+              state.players = p.players.map(pl => ({
+                id: pl.id,
+                name: pl.name,
+                isAI: pl.isAI,
+                coins: 3,
+                legBets: [],
+                pyramidTickets: 0,
+                availableRaceCards: [...RACING_IDS]
+              }));
+              state.stacks = p.initialStacks.map(arr => [...arr]);
+              state.overallWinnerBets = [];
+              state.overallLoserBets = [];
+              state.raceFinished = false;
+              state.winnerCamelId = null;
+              this.resetLegOnState(state);
+              state.logs.unshift(event.summary);
+              break;
+            }
+
+            case 'PYRAMID_SHAKEN': {
+              const player = state.players.find(pl => pl.id === p.playerId);
+              if (player) {
+                player.coins += 1;
+                player.pyramidTickets += 1;
+              }
+              const dIdx = state.pyramidDice.indexOf(p.dieType);
+              if (dIdx !== -1) state.pyramidDice.splice(dIdx, 1);
+              state.rolledCount += 1;
+              state.rolledDiceHistory.push({ colorHex: p.dieColorHex, value: p.steps });
+              state.logs.unshift(event.summary);
+
+              const loc = this.findCamel(state.stacks, p.camelId);
+              if (loc) {
+                const movingGroup = state.stacks[loc.space].splice(loc.height);
+                const dir = p.isCrazy ? -1 : 1;
+                let dest = loc.space + dir * p.steps;
+
+                if (!p.isCrazy && dest >= 16) {
+                  dest = 15;
+                  state.stacks[dest].push(...movingGroup);
+                  state.raceFinished = true;
+                  for (let i = movingGroup.length - 1; i >= 0; i--) {
+                    if (RACING_IDS.includes(movingGroup[i])) {
+                      state.winnerCamelId = movingGroup[i];
+                      break;
+                    }
+                  }
+                } else {
+                  if (dest < 0) dest = (dest + 16) % 16;
+                  const tile = state.desertTiles[dest];
+                  if (tile) {
+                    const owner = state.players.find(pl => pl.id === tile.playerId);
+                    if (owner) owner.coins += 1;
+                    if (tile.type === 'oasis') {
+                      state.logs.unshift(`🌴 Oasis! ${owner ? owner.name : 'Player'} +1💰. Stack boosts +1!`);
+                      dest = dest + dir;
+                      if (!p.isCrazy && dest >= 16) {
+                        dest = 15;
+                        state.stacks[dest].push(...movingGroup);
+                        state.raceFinished = true;
+                        state.winnerCamelId = movingGroup[movingGroup.length - 1];
+                        break;
+                      }
+                      if (dest < 0) dest = (dest + 16) % 16;
+                    } else {
+                      state.logs.unshift(`🔥 Mirage! ${owner ? owner.name : 'Player'} +1💰. Stack slips back 1 space!`);
+                      dest = (dest - dir + 16) % 16;
+                    }
+                  }
+                  // Moving camels ALWAYS land on top of any existing stack
+                  state.stacks[dest].push(...movingGroup);
+                }
+              }
+
+              if (!state.raceFinished && state.rolledCount < 5) {
+                state.currentPlayerIdx = (state.currentPlayerIdx + 1) % state.players.length;
+              }
+              break;
+            }
+
+            case 'LEG_BET_TAKEN': {
+              const player = state.players.find(pl => pl.id === p.playerId);
+              const pile = state.legTiles[p.camelId];
+              if (player && pile && pile.length > 0) {
+                const val = pile.shift();
+                player.legBets.push({ camelId: p.camelId, value: val });
+              }
+              state.logs.unshift(event.summary);
+              state.currentPlayerIdx = (state.currentPlayerIdx + 1) % state.players.length;
+              break;
+            }
+
+            case 'DESERT_TILE_PLACED': {
+              Object.keys(state.desertTiles).forEach(k => {
+                if (state.desertTiles[k].playerId === p.playerId) delete state.desertTiles[k];
+              });
+              state.desertTiles[p.spaceIdx] = { playerId: p.playerId, type: p.tileType };
+              state.logs.unshift(event.summary);
+              state.currentPlayerIdx = (state.currentPlayerIdx + 1) % state.players.length;
+              break;
+            }
+
+            case 'OVERALL_BET_PLACED': {
+              const player = state.players.find(pl => pl.id === p.playerId);
+              if (player) {
+                const idx = player.availableRaceCards.indexOf(p.camelId);
+                if (idx !== -1) player.availableRaceCards.splice(idx, 1);
+                if (p.kind === 'winner') {
+                  state.overallWinnerBets.push({ playerId: player.id, camelId: p.camelId });
+                } else {
+                  state.overallLoserBets.push({ playerId: player.id, camelId: p.camelId });
+                }
+              }
+              state.logs.unshift(event.summary);
+              state.currentPlayerIdx = (state.currentPlayerIdx + 1) % state.players.length;
+              break;
+            }
+
+            case 'LEG_SCORED': {
+              const standings = this.getStandings(state.stacks);
+              const first = standings[0]?.id;
+              const second = standings[1]?.id;
+              const lines = [`<div class="text-amber-300 font-bold mb-1">Leg ${state.leg} Leaders: 1st ${first?.toUpperCase()}, 2nd ${second?.toUpperCase()}</div>`];
+
+              state.players.forEach(pl => {
+                let delta = 0;
+                pl.legBets.forEach(bet => {
+                  const rank = bet.camelId === first ? 1 : bet.camelId === second ? 2 : 3;
+                  delta += WasmCore.calcLegPayout(rank, bet.value);
+                });
+                pl.coins = Math.max(0, pl.coins + delta);
+                const sign = delta >= 0 ? `+${delta}` : `${delta}`;
+                lines.push(`<div class="flex justify-between"><span>${pl.name}</span><span class="font-mono ${delta >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${sign}💰 (Total: ${pl.coins}💰)</span></div>`);
+              });
+
+              state.lastOutcomeLines = lines;
+              state.logs.unshift(event.summary);
+              break;
+            }
+
+            case 'LEG_STARTED': {
+              state.leg += 1;
+              this.resetLegOnState(state);
+              state.currentPlayerIdx = (state.currentPlayerIdx + 1) % state.players.length;
+              state.logs.unshift(event.summary);
+              break;
+            }
+
+            case 'RACE_SCORED': {
+              const standings = this.getStandings(state.stacks);
+              const first = state.winnerCamelId || standings[0]?.id;
+              const second = standings.find(s => s.id !== first)?.id;
+              const last = standings[standings.length - 1]?.id;
+              const lines = [`<div class="text-amber-300 font-bold mb-1">🏁 Race Winner: ${first.toUpperCase()} &bull; Loser: ${last.toUpperCase()}</div>`];
+
+              state.players.forEach(pl => {
+                pl.legBets.forEach(bet => {
+                  const rank = bet.camelId === first ? 1 : bet.camelId === second ? 2 : 3;
+                  pl.coins = Math.max(0, pl.coins + WasmCore.calcLegPayout(rank, bet.value));
+                });
+              });
+
+              const rewardTable = [8, 5, 3, 2, 1];
+              const scoreOverall = (bets, targetId, label) => {
+                let correctCount = 0;
+                bets.forEach(b => {
+                  const pl = state.players.find(x => x.id === b.playerId);
+                  if (!pl) return;
+                  if (b.camelId === targetId) {
+                    const pay = rewardTable[Math.min(correctCount, rewardTable.length - 1)];
+                    correctCount++;
+                    pl.coins += pay;
+                    lines.push(`<div class="text-emerald-300">✓ ${pl.name} guessed ${label} (+${pay}💰)</div>`);
+                  } else {
+                    pl.coins = Math.max(0, pl.coins - 1);
+                    lines.push(`<div class="text-rose-300">✕ ${pl.name} missed ${label} (-1💰)</div>`);
+                  }
+                });
+              };
+
+              scoreOverall(state.overallWinnerBets, first, 'Winner');
+              scoreOverall(state.overallLoserBets, last, 'Loser');
+
+              const sortedPlayers = [...state.players].sort((a, b) => b.coins - a.coins);
+              lines.push('<hr class="border-amber-500/20 my-2">');
+              sortedPlayers.forEach((pl, i) => {
+                lines.push(`<div class="flex justify-between font-bold ${i === 0 ? 'text-amber-300 text-sm' : ''}"><span>#${i + 1} ${pl.name}</span><span>${pl.coins}💰</span></div>`);
+              });
+
+              state.lastOutcomeLines = lines;
+              state.logs.unshift(event.summary);
+              break;
+            }
+          }
+          return state;
+        },
+
+        project(events, upToIndex) {
+          let state = null;
+          const limit = Math.min(upToIndex, events.length - 1);
+          for (let i = 0; i <= limit; i++) {
+            state = this.apply(state, events[i]);
+          }
+          return state || this.createEmptyState();
+        }
+      };
+
+      const Game = {
+        active: false,
+        busy: false,
+        currentGameId: null,
+        events: [],
+        state: GameReducer.createEmptyState(),
+
+        get leg() { return this.state.leg; },
+        get players() { return this.state.players; },
+        get currentPlayerIdx() { return this.state.currentPlayerIdx; },
+        get stacks() { return this.state.stacks; },
+        get pyramidDice() { return this.state.pyramidDice; },
+        get rolledCount() { return this.state.rolledCount; },
+        get legTiles() { return this.state.legTiles; },
+        get desertTiles() { return this.state.desertTiles; },
+        get raceFinished() { return this.state.raceFinished; },
+
+        dispatch(type, payload, summary, metaPatch = null) {
+          const event = {
+            seq: this.events.length,
+            type,
+            ts: Date.now(),
+            payload,
+            summary
+          };
+          this.events.push(event);
+          this.state = GameReducer.apply(this.state, event);
+          if (this.currentGameId) {
+            EventStore.appendEvent(this.currentGameId, event, metaPatch);
+          }
+          return event;
+        },
+
+        startNew(humanName, mode) {
+          if (!TokenManager.activeToken) {
+            showToast('No valid access token found!', 'error');
+            return;
+          }
+
+          this.active = true;
+          this.busy = false;
+          this.events = [];
+          this.state = null;
+
+          const roster = [];
+          const pName = (humanName || 'Explorer').trim();
+          const botNames = ['Cleopatra AI', 'Ramses AI', 'Anubis AI'];
+          if (mode.startsWith('ai')) {
+            const botCount = parseInt(mode.replace('ai', ''), 10);
+            roster.push({ id: 0, name: pName, isAI: false });
+            for (let i = 0; i < botCount; i++) {
+              roster.push({ id: i + 1, name: botNames[i], isAI: true });
+            }
+          } else {
+            const pCount = parseInt(mode.replace('hotseat', ''), 10);
+            roster.push({ id: 0, name: pName, isAI: false });
+            for (let i = 1; i < pCount; i++) {
+              roster.push({ id: i, name: `Player ${i + 1}`, isAI: false });
+            }
+          }
+
+          const initialStacks = Array.from({ length: 16 }, () => []);
+          RACING_IDS.forEach(id => {
+            initialStacks[WasmCore.nextInt(3)].push(id);
+          });
+          ['black', 'white'].forEach(id => {
+            initialStacks[15 - WasmCore.nextInt(3)].push(id);
+          });
+
+          const rec = EventStore.createGame(TokenManager.activeToken.code, roster.map(r => r.name));
+          this.currentGameId = rec.id;
+
+          this.dispatch(
+            'GAME_STARTED',
+            { gameId: rec.id, tokenCode: TokenManager.activeToken.code, players: roster, initialStacks },
+            `🐪 Match ${rec.id} started! Token: ${TokenManager.activeToken.code}`
+          );
+
+          Scene3D.orbit.autoRotate = false;
+          Scene3D.syncCamels(this.stacks, true);
+          Scene3D.syncDesertTiles(this.desertTiles);
+          Scene3D.clearRolledDice();
+          this.updateHUD();
+        },
+
+        getRacingStandings() {
+          return GameReducer.getStandings(this.stacks);
+        },
+
+        actionShakePyramid() {
+          if (this.busy || !this.active || this.raceFinished) return;
+          this.busy = true;
+          const player = this.players[this.currentPlayerIdx];
+
+          const dieIdx = WasmCore.nextInt(this.pyramidDice.length);
+          const dieType = this.pyramidDice[dieIdx];
+          const steps = WasmCore.nextInt(3) + 1;
+
+          let camelToMove = dieType;
+          let dieColorHex = 0x9ca3af;
+          if (dieType === 'crazy') {
+            camelToMove = WasmCore.nextInt(2) === 0 ? 'black' : 'white';
+            dieColorHex = camelToMove === 'black' ? 0x1f2937 : 0xf3f4f6;
+          } else {
+            dieColorHex = CAMEL_DEFS.find(c => c.id === camelToMove).hex;
+          }
+
+          const def = CAMEL_DEFS.find(c => c.id === camelToMove);
+          const prevRolledCount = this.rolledCount;
+
+          this.dispatch(
+            'PYRAMID_SHAKEN',
+            { playerId: player.id, dieType, camelId: camelToMove, steps, isCrazy: def.crazy, dieColorHex },
+            `🎲 ${player.name} shook pyramid (+1💰): ${def.name} rolled ${steps}!`
+          );
+
+          SoundFX.playDice();
+          Scene3D.triggerDieRollVisual(dieColorHex, steps, prevRolledCount);
+          this.updateHUD();
+
+          setTimeout(() => {
+            Scene3D.syncCamels(this.stacks, false);
+            SoundFX.playHop(steps);
+            this.updateHUD();
+
+            setTimeout(() => {
+              if (this.raceFinished) {
+                this.endRace();
+              } else if (this.rolledCount >= 5) {
+                this.endLeg();
+              } else {
+                this.afterTurnAdvanced();
+              }
+            }, 650);
+          }, 550);
+        },
+
+        actionTakeLegBet(camelId) {
+          if (this.busy || !this.active) return;
+          const pile = this.legTiles[camelId];
+          if (!pile || pile.length === 0) return;
+
+          const val = pile[0];
+          const player = this.players[this.currentPlayerIdx];
+          const def = CAMEL_DEFS.find(c => c.id === camelId);
+
+          this.dispatch(
+            'LEG_BET_TAKEN',
+            { playerId: player.id, camelId, value: val },
+            `🎟️ ${player.name} took ${def.name} Leg Bet (${val}💰).`
+          );
+          SoundFX.playCoin();
+          this.afterTurnAdvanced();
+        },
+
+        actionPlaceDesertTile(spaceIdx, type) {
+          if (this.busy || !this.active) return;
+          const player = this.players[this.currentPlayerIdx];
+
+          this.dispatch(
+            'DESERT_TILE_PLACED',
+            { playerId: player.id, spaceIdx, tileType: type },
+            `${type === 'oasis' ? '🌴' : '🔥'} ${player.name} placed ${type.toUpperCase()} on Space ${spaceIdx + 1}.`
+          );
+          Scene3D.syncDesertTiles(this.desertTiles);
+          SoundFX.playHop(2);
+          this.afterTurnAdvanced();
+        },
+
+        getValidDesertSpaces() {
+          const valid = [];
+          const player = this.players[this.currentPlayerIdx];
+          for (let s = 1; s < 16; s++) {
+            if (this.stacks[s].length > 0) continue;
+            const prev = (s - 1 + 16) % 16;
+            const next = (s + 1) % 16;
+            const conflict = [prev, s, next].some(idx => {
+              const t = this.desertTiles[idx];
+              return t && t.playerId !== player.id;
+            });
+            if (!conflict) valid.push(s);
+          }
+          return valid;
+        },
+
+        actionPlaceOverallBet(camelId, kind) {
+          if (this.busy || !this.active) return;
+          const player = this.players[this.currentPlayerIdx];
+          if (!player.availableRaceCards.includes(camelId)) return;
+
+          this.dispatch(
+            'OVERALL_BET_PLACED',
+            { playerId: player.id, camelId, kind },
+            `🏆 ${player.name} placed a secret Overall ${kind === 'winner' ? 'WINNER' : 'LOSER'} bet.`
+          );
+          SoundFX.playCoin();
+          this.afterTurnAdvanced();
+        },
+
+        endLeg() {
+          SoundFX.playFanfare();
+          this.dispatch('LEG_SCORED', { leg: this.leg }, `🏜️ Leg ${this.leg} scored via WASM Engine.`);
+          this.updateHUD();
+
+          this.showSummaryModal(
+            '🏜️',
+            `Leg ${this.leg} Complete!`,
+            'Payouts calculated by WASM Engine. Ready for the next leg.',
+            this.state.lastOutcomeLines.join(''),
+            'Start Next Leg',
+            () => {
+              this.dispatch('LEG_STARTED', { leg: this.leg + 1 }, `🏁 Leg ${this.leg + 1} started!`);
+              Scene3D.syncDesertTiles(this.desertTiles);
+              Scene3D.clearRolledDice();
+              this.afterTurnAdvanced();
+            }
+          );
+        },
+
+        endRace() {
+          SoundFX.playFanfare();
+          this.dispatch('RACE_SCORED', { leg: this.leg }, `🏆 Race finished after ${this.leg} legs!`);
+          const sortedPlayers = [...this.players].sort((a, b) => b.coins - a.coins);
+          const all = EventStore.getAllGames();
+          const rec = all.find(g => g.id === this.currentGameId);
+          if (rec) {
+            rec.status = 'FINISHED';
+            rec.winnerName = sortedPlayers[0].name;
+            EventStore.saveAllGames(all);
+          }
+          this.updateHUD();
+
+          this.showSummaryModal(
+            '🏆',
+            `${sortedPlayers[0].name} Wins the Cup!`,
+            `Finished in ${this.leg} legs with ${sortedPlayers[0].coins} Egyptian Pounds.`,
+            this.state.lastOutcomeLines.join(''),
+            'Play Again (Same Token)',
+            () => {
+              this.startNew(this.players[0].name, document.getElementById('opponent-mode-select').value);
+            }
+          );
+        },
+
+        afterTurnAdvanced() {
+          this.busy = false;
+          this.updateHUD();
+
+          const current = this.players[this.currentPlayerIdx];
+          if (current && current.isAI && !this.raceFinished) {
+            this.busy = true;
+            this.updateHUD();
+            setTimeout(() => this.runAITurn(current), 850);
+          }
+        },
+
+        runAITurn(ai) {
+          this.busy = false;
+          const standings = this.getRacingStandings();
+          const leader = standings[0]?.id;
+          const trailer = standings[standings.length - 1]?.id;
+          const r = WasmCore.nextInt(100);
+
+          if (r < 42 && leader && this.legTiles[leader]?.length > 0 && this.rolledCount >= 1) {
+            this.actionTakeLegBet(leader);
+            return;
+          }
+          if (r < 54 && ai.availableRaceCards.length > 0 && this.leg >= 2) {
+            if (ai.availableRaceCards.includes(leader) && standings[0].space >= 10) {
+              this.actionPlaceOverallBet(leader, 'winner');
+              return;
+            }
+            if (ai.availableRaceCards.includes(trailer) && standings[standings.length - 1].space <= 5) {
+              this.actionPlaceOverallBet(trailer, 'loser');
+              return;
+            }
+          }
+          if (r < 66 && this.rolledCount <= 2) {
+            const validSpaces = this.getValidDesertSpaces();
+            const targetSpace = validSpaces.find(s => standings[0] && s > standings[0].space && s <= standings[0].space + 3);
+            if (targetSpace !== undefined) {
+              this.actionPlaceDesertTile(targetSpace, WasmCore.nextInt(2) === 0 ? 'oasis' : 'mirage');
+              return;
+            }
+          }
+          this.actionShakePyramid();
+        },
+
+        showSummaryModal(icon, title, subtitle, html, btnText, onContinue) {
+          const modal = document.getElementById('summary-modal');
+          document.getElementById('summary-icon').textContent = icon;
+          document.getElementById('summary-title').textContent = title;
+          document.getElementById('summary-subtitle').textContent = subtitle;
+          document.getElementById('summary-details').innerHTML = html;
+          const btn = document.getElementById('summary-continue-btn');
+          btn.textContent = btnText;
+          btn.onclick = () => {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            onContinue();
+          };
+          modal.classList.remove('hidden');
+          modal.classList.add('flex');
+        },
+
+        updateHUD() {
+          document.getElementById('hud-leg-num').textContent = this.leg;
+          document.getElementById('hud-dice-left').textContent = Math.max(0, 5 - this.rolledCount);
+
+          const logEl = document.getElementById('hud-log');
+          if (logEl) {
+            logEl.innerHTML = this.state.logs.slice(0, 30).map(msg =>
+              `<div class="py-1 border-b border-amber-500/10 last:border-0">${msg}</div>`
+            ).join('');
+          }
+
+          const pillsEl = document.getElementById('hud-dice-pills');
+          pillsEl.innerHTML = '';
+          [...RACING_IDS, 'crazy'].forEach(d => {
+            const inPyr = this.pyramidDice.includes(d);
+            const dot = document.createElement('span');
+            const color = d === 'crazy' ? '#9ca3af' : CAMEL_DEFS.find(c => c.id === d).css;
+            dot.className = `w-3 h-3 rounded-sm border border-white/40 transition-opacity ${inPyr ? 'opacity-100' : 'opacity-20'}`;
+            dot.style.backgroundColor = color;
+            dot.title = d === 'crazy' ? 'Crazy Camel Die' : `${d} Die`;
+            pillsEl.appendChild(dot);
+          });
+
+          const strip = document.getElementById('hud-players-strip');
+          strip.innerHTML = '';
+          this.players.forEach((p, idx) => {
+            const isCurr = idx === this.currentPlayerIdx;
+            const card = document.createElement('div');
+            card.className = `px-2.5 py-1 rounded-xl text-xs flex items-center gap-2 whitespace-nowrap border transition ${
+              isCurr
+                ? 'bg-amber-500/25 border-amber-400 text-amber-100 active-turn-glow'
+                : 'bg-black/30 border-amber-500/15 text-amber-200/75'
+            }`;
+            card.innerHTML = `
+              <span class="font-semibold">${p.name}</span>
+              <span class="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-amber-300">${p.coins}💰</span>
+            `;
+            strip.appendChild(card);
+          });
+
+          const standEl = document.getElementById('hud-standings');
+          standEl.innerHTML = '';
+          this.getRacingStandings().forEach((s, i) => {
+            const def = CAMEL_DEFS.find(c => c.id === s.id);
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between bg-black/25 px-2 py-1 rounded-lg';
+            row.innerHTML = `
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] text-amber-300/70 font-mono">#${i + 1}</span>
+                <span class="w-2.5 h-2.5 rounded-full" style="background:${def.css}"></span>
+                <span class="font-medium">${def.name}</span>
+              </div>
+              <span class="font-mono text-[11px] text-amber-200/80">S${s.space}</span>
+            `;
+            standEl.appendChild(row);
+          });
+
+          const currPlayer = this.players[this.currentPlayerIdx];
+          const canAct = !this.busy && currPlayer && !currPlayer.isAI && !this.raceFinished;
+          document.getElementById('turn-banner-text').textContent = currPlayer
+            ? (currPlayer.isAI ? `${currPlayer.name} is thinking...` : `${currPlayer.name}'s Turn — Choose an action`)
+            : '';
+
+          ['act-roll', 'act-leg-bet', 'act-desert-tile', 'act-race-bet'].forEach(id => {
+            document.getElementById(id).disabled = !canAct;
+          });
+        }
+      };
+
+      /* ===================================================================
+         SECTION 6B: ADMIN 3D REPLAY & MOVE SLIDER ANALYZER
+         =================================================================== */
+      const ReplayAnalyzer = {
+        active: false,
+        gameRecord: null,
+        moveIndex: 0,
+        playTimer: null,
+
+        open(gameId) {
+          const rec = EventStore.getGame(gameId);
+          if (!rec || !rec.events || rec.events.length === 0) {
+            showToast('No events found for this game.', 'error');
+            return;
+          }
+          this.active = true;
+          this.gameRecord = rec;
+          this.moveIndex = 0;
+          this.stopAutoPlay();
+
+          closeAdminModal();
+          document.getElementById('summary-modal').classList.add('hidden');
+          document.getElementById('summary-modal').classList.remove('flex');
+          document.getElementById('token-gate-overlay').classList.add('hidden');
+          document.getElementById('game-hud').classList.add('hidden');
+          document.getElementById('game-hud').classList.remove('flex');
+
+          const hud = document.getElementById('replay-hud');
+          hud.classList.remove('hidden');
+          hud.classList.add('flex');
+
+          const slider = document.getElementById('replay-slider');
+          slider.min = 0;
+          slider.max = rec.events.length - 1;
+          slider.value = 0;
+
+          document.getElementById('replay-game-id').textContent = rec.id;
+          Scene3D.orbit.autoRotate = false;
+          this.renderMove(0, true);
+        },
+
+        renderMove(index, instant = false) {
+          if (!this.gameRecord) return;
+          const total = this.gameRecord.events.length;
+          this.moveIndex = Math.max(0, Math.min(total - 1, index));
+
+          const projected = GameReducer.project(this.gameRecord.events, this.moveIndex);
+          const ev = this.gameRecord.events[this.moveIndex];
+
+          Scene3D.syncCamels(projected.stacks, instant);
+          Scene3D.syncDesertTiles(projected.desertTiles);
+          Scene3D.syncRolledDice(projected.rolledDiceHistory);
+
+          document.getElementById('replay-slider').value = this.moveIndex;
+          document.getElementById('replay-counter').textContent = `Move ${this.moveIndex} / ${total - 1}`;
+          document.getElementById('replay-meta').textContent = `Leg ${projected.leg} • Token ${this.gameRecord.tokenCode}`;
+          document.getElementById('replay-bar-summary').textContent = ev.summary || ev.type;
+          document.getElementById('replay-event-type').textContent = ev.type;
+          document.getElementById('replay-event-summary').textContent = ev.summary || '';
+          document.getElementById('replay-event-payload').textContent = JSON.stringify(ev.payload, null, 2);
+
+          const strip = document.getElementById('replay-players-strip');
+          strip.innerHTML = '';
+          projected.players.forEach((p, idx) => {
+            const isCurr = idx === projected.currentPlayerIdx;
+            const card = document.createElement('div');
+            card.className = `px-2.5 py-1 rounded-xl text-xs flex items-center gap-2 whitespace-nowrap border ${
+              isCurr ? 'bg-sky-500/25 border-sky-400 text-sky-100' : 'bg-black/30 border-amber-500/15 text-amber-200/75'
+            }`;
+            card.innerHTML = `
+              <span class="font-semibold">${p.name}</span>
+              <span class="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-amber-300">${p.coins}💰</span>
+            `;
+            strip.appendChild(card);
+          });
+
+          const standEl = document.getElementById('replay-standings');
+          standEl.innerHTML = '';
+          GameReducer.getStandings(projected.stacks).forEach((s, i) => {
+            const def = CAMEL_DEFS.find(c => c.id === s.id);
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between bg-black/25 px-2 py-1 rounded-lg';
+            row.innerHTML = `
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] text-sky-300/80 font-mono">#${i + 1}</span>
+                <span class="w-2.5 h-2.5 rounded-full" style="background:${def.css}"></span>
+                <span class="font-medium">${def.name}</span>
+              </div>
+              <span class="font-mono text-[11px] text-amber-200/80">S${s.space}</span>
+            `;
+            standEl.appendChild(row);
+          });
+        },
+
+        toggleAutoPlay() {
+          if (this.playTimer) {
+            this.stopAutoPlay();
+            return;
+          }
+          if (this.moveIndex >= this.gameRecord.events.length - 1) {
+            this.renderMove(0, true);
+          }
+          document.getElementById('replay-play-btn').textContent = '⏸ Pause';
+          this.playTimer = setInterval(() => {
+            if (this.moveIndex >= this.gameRecord.events.length - 1) {
+              this.stopAutoPlay();
+              return;
+            }
+            this.renderMove(this.moveIndex + 1, false);
+          }, 900);
+        },
+
+        stopAutoPlay() {
+          if (this.playTimer) {
+            clearInterval(this.playTimer);
+            this.playTimer = null;
+          }
+          const btn = document.getElementById('replay-play-btn');
+          if (btn) btn.textContent = '▶ Auto-Play';
+        },
+
+        close() {
+          this.stopAutoPlay();
+          this.active = false;
+          const hud = document.getElementById('replay-hud');
+          hud.classList.add('hidden');
+          hud.classList.remove('flex');
+
+          if (Game.active) {
+            document.getElementById('game-hud').classList.remove('hidden');
+            document.getElementById('game-hud').classList.add('flex');
+            Scene3D.syncCamels(Game.stacks, true);
+            Scene3D.syncDesertTiles(Game.desertTiles);
+            Scene3D.syncRolledDice(Game.state.rolledDiceHistory);
+          } else {
+            document.getElementById('token-gate-overlay').classList.remove('hidden');
+            Scene3D.orbit.autoRotate = true;
+            Scene3D.clearRolledDice();
+          }
+          openAdminModal();
+        }
+      };
+
+      /* ===================================================================
+         SECTION 7: UI BINDINGS (TOKEN GATE, ADMIN CONSOLE, ACTION MODALS)
+         =================================================================== */
+      function renderAdminGames() {
+        const list = EventStore.getAllGames();
+        const tbody = document.getElementById('admin-games-tbody');
+        const empty = document.getElementById('admin-games-empty');
+        document.getElementById('games-count-badge').textContent = list.length;
+        tbody.innerHTML = '';
+
+        if (list.length === 0) {
+          empty.classList.remove('hidden');
+          return;
+        }
+        empty.classList.add('hidden');
+
+        list.forEach(g => {
+          const statusBadge = g.status === 'FINISHED'
+            ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">Won: ${g.winnerName || 'Done'}</span>`
+            : '<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">In Progress</span>';
+
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td class="py-2.5 pr-3 font-mono font-bold text-sky-300">${g.id}</td>
+            <td class="py-2.5 pr-3 font-mono text-amber-200/80">${g.tokenCode}</td>
+            <td class="py-2.5 pr-3 text-amber-100/80 max-w-[160px] truncate" title="${(g.playerNames || []).join(', ')}">${(g.playerNames || []).join(', ')}</td>
+            <td class="py-2.5 pr-3 font-mono">${g.events.length}</td>
+            <td class="py-2.5 pr-3">${statusBadge}</td>
+            <td class="py-2.5 text-right whitespace-nowrap space-x-1">
+              <button type="button" data-gact="replay" data-gid="${g.id}" class="px-2.5 py-1 rounded-lg bg-sky-500/25 hover:bg-sky-500/40 text-sky-200 font-semibold">🎞️ Replay</button>
+              <button type="button" data-gact="del" data-gid="${g.id}" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200">✕</button>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+        tbody.querySelectorAll('button').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const act = btn.dataset.gact;
+            const gid = btn.dataset.gid;
+            if (act === 'replay') {
+              ReplayAnalyzer.open(gid);
+            } else if (act === 'del') {
+              EventStore.deleteGame(gid);
+              renderAdminGames();
+              showToast(`Deleted game log ${gid}.`, 'info');
+            }
+          });
+        });
+      }
+
+      function renderAdminTokens() {
+        const list = TokenManager.getTokens();
+        const tbody = document.getElementById('admin-tokens-tbody');
+        const empty = document.getElementById('admin-tokens-empty');
+        document.getElementById('token-count-badge').textContent = list.length;
+        tbody.innerHTML = '';
+
+        if (list.length === 0) {
+          empty.classList.remove('hidden');
+          return;
+        }
+        empty.classList.add('hidden');
+
+        const now = Date.now();
+        list.forEach(t => {
+          const expired = t.expiresAt && now > t.expiresAt;
+          const exhausted = t.usedCount >= t.maxUses;
+          const isActive = !t.revoked && !expired && !exhausted;
+          let badge = '<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">Active</span>';
+          if (t.revoked) badge = '<span class="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300">Revoked</span>';
+          else if (expired) badge = '<span class="px-2 py-0.5 rounded-full bg-stone-700 text-stone-300">Expired</span>';
+          else if (exhausted) badge = '<span class="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300">Max Used</span>';
+
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td class="py-2.5 pr-3 font-mono font-bold text-amber-200">${t.code}</td>
+            <td class="py-2.5 pr-3 text-amber-100/80">${escapeHtml(t.label)}</td>
+            <td class="py-2.5 pr-3 font-mono">${t.usedCount} / ${t.maxUses >= 9999 ? '∞' : t.maxUses}</td>
+            <td class="py-2.5 pr-3">${badge}</td>
+            <td class="py-2.5 text-right whitespace-nowrap space-x-1">
+              ${isActive ? `<button type="button" data-act="play" data-code="${t.code}" class="px-2.5 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-200 font-semibold">▶ Play Now</button>` : ''}
+              <button type="button" data-act="copy" data-code="${t.code}" class="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200">Copy</button>
+              <button type="button" data-act="link" data-code="${t.code}" class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200">Link</button>
+              ${!t.revoked ? `<button type="button" data-act="revoke" data-code="${t.code}" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200">Revoke</button>` : ''}
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+
+        tbody.querySelectorAll('button').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const act = btn.dataset.act;
+            const code = btn.dataset.code;
+            if (act === 'play') {
+              document.getElementById('token-input').value = code;
+              closeAdminModal();
+              unlockAndStartGame(code);
+            } else if (act === 'copy') {
+              copyToClipboard(code, 'Token');
+            } else if (act === 'link') {
+              const url = new URL(window.location.href);
+              url.search = `?token=${encodeURIComponent(code)}`;
+              url.hash = '';
+              copyToClipboard(url.toString(), 'Invite link');
+            } else if (act === 'revoke') {
+              TokenManager.revokeToken(code);
+              renderAdminTokens();
+              showToast(`Revoked token ${code}.`, 'info');
+            }
+          });
+        });
+      }
+
+      function openAdminModal() {
+        const modal = document.getElementById('admin-modal');
+        const summary = document.getElementById('summary-modal');
+        if (summary) { summary.classList.add('hidden'); summary.classList.remove('flex'); }
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        document.getElementById('admin-pin-error').classList.add('hidden');
+        document.getElementById('admin-secret-salt').value = TokenManager.getSalt();
+
+        if (TokenManager.adminUnlocked) {
+          document.getElementById('admin-pin-view').classList.add('hidden');
+          document.getElementById('admin-dashboard-view').classList.remove('hidden');
+          renderAdminTokens();
+          renderAdminGames();
+        } else {
+          document.getElementById('admin-pin-view').classList.remove('hidden');
+          document.getElementById('admin-dashboard-view').classList.add('hidden');
+          const pinInput = document.getElementById('admin-pin-input');
+          pinInput.value = '';
+          setTimeout(() => pinInput.focus(), 60);
+        }
+      }
+
+      function closeAdminModal() {
+        const modal = document.getElementById('admin-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      function openActionModal(title, renderFn) {
+        const modal = document.getElementById('action-modal');
+        document.getElementById('action-modal-title').textContent = title;
+        const body = document.getElementById('action-modal-body');
+        body.innerHTML = '';
+        renderFn(body, () => {
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+        });
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      function unlockAndStartGame(tokenCode) {
+        const res = TokenManager.verifyAndConsume(tokenCode);
+        const errEl = document.getElementById('token-error-msg');
+        if (!res.ok) {
+          errEl.textContent = res.reason;
+          errEl.classList.remove('hidden');
+          showToast(res.reason, 'error');
+          return;
+        }
+        errEl.classList.add('hidden');
+        document.getElementById('token-gate-overlay').classList.add('hidden');
+        const hud = document.getElementById('game-hud');
+        hud.classList.remove('hidden');
+        hud.classList.add('flex');
+
+        showToast(`Access granted (${res.token.code})!`, 'success');
+        Game.startNew(
+          document.getElementById('player-name-input').value,
+          document.getElementById('opponent-mode-select').value
+        );
+      }
+
+      function bindUI() {
+        // Token Gate
+        document.getElementById('verify-token-btn').addEventListener('click', () => {
+          unlockAndStartGame(document.getElementById('token-input').value);
+        });
+        document.getElementById('play-now-btn').addEventListener('click', () => {
+          unlockAndStartGame(document.getElementById('token-input').value);
+        });
+        document.getElementById('token-input').addEventListener('keydown', e => {
+          if (e.key === 'Enter') unlockAndStartGame(e.target.value);
+        });
+
+        // Admin Console Open/Close
+        document.getElementById('open-admin-from-gate').addEventListener('click', openAdminModal);
+        document.getElementById('btn-hud-admin').addEventListener('click', openAdminModal);
+        document.getElementById('close-admin-btn').addEventListener('click', closeAdminModal);
+
+        // Admin PIN Login
+        const submitAdminPin = () => {
+          const val = document.getElementById('admin-pin-input').value.trim();
+          if (val === TokenManager.getAdminPin()) {
+            TokenManager.adminUnlocked = true;
+            document.getElementById('admin-pin-error').classList.add('hidden');
+            document.getElementById('admin-pin-view').classList.add('hidden');
+            document.getElementById('admin-dashboard-view').classList.remove('hidden');
+            renderAdminTokens();
+            renderAdminGames();
+            showToast('Admin authenticated.', 'success');
+          } else {
+            document.getElementById('admin-pin-error').classList.remove('hidden');
+          }
+        };
+        document.getElementById('admin-pin-submit').addEventListener('click', submitAdminPin);
+        document.getElementById('admin-pin-input').addEventListener('keydown', e => {
+          if (e.key === 'Enter') submitAdminPin();
+        });
+
+        // Issue Token
+        document.getElementById('issue-token-btn').addEventListener('click', () => {
+          const label = document.getElementById('admin-token-label').value;
+          const uses = document.getElementById('admin-token-uses').value;
+          const expiry = parseInt(document.getElementById('admin-token-expiry').value, 10);
+          const tok = TokenManager.issueToken(label, uses, expiry);
+          document.getElementById('admin-token-label').value = '';
+          document.getElementById('token-input').value = tok.code;
+          renderAdminTokens();
+          showToast(`Issued token ${tok.code}`, 'success');
+        });
+
+        document.getElementById('purge-revoked-btn').addEventListener('click', () => {
+          TokenManager.purgeInactive();
+          renderAdminTokens();
+          showToast('Cleaned inactive tokens.', 'info');
+        });
+
+        document.getElementById('save-pin-btn').addEventListener('click', () => {
+          const np = document.getElementById('admin-new-pin').value.trim();
+          if (np.length < 4) {
+            showToast('PIN must be at least 4 characters.', 'error');
+            return;
+          }
+          TokenManager.setAdminPin(np);
+          document.getElementById('admin-new-pin').value = '';
+          showToast('Admin PIN updated.', 'success');
+        });
+
+        document.getElementById('save-salt-btn').addEventListener('click', () => {
+          const ns = document.getElementById('admin-secret-salt').value.trim();
+          if (ns.length < 4) {
+            showToast('Salt must be at least 4 characters.', 'error');
+            return;
+          }
+          TokenManager.setSalt(ns);
+          showToast('WASM signing salt updated.', 'success');
+        });
+
+        // HUD Utility Buttons
+        document.getElementById('btn-cam-reset').addEventListener('click', () => Scene3D.resetCamera());
+        document.getElementById('btn-sound-toggle').addEventListener('click', e => {
+          SoundFX.enabled = !SoundFX.enabled;
+          e.currentTarget.textContent = SoundFX.enabled ? '🔊' : '🔇';
+        });
+        document.getElementById('btn-rules').addEventListener('click', () => {
+          document.getElementById('rules-modal').classList.remove('hidden');
+          document.getElementById('rules-modal').classList.add('flex');
+        });
+        document.getElementById('close-rules-btn').addEventListener('click', () => {
+          document.getElementById('rules-modal').classList.add('hidden');
+          document.getElementById('rules-modal').classList.remove('flex');
+        });
+        document.getElementById('btn-logout-token').addEventListener('click', () => {
+          Game.active = false;
+          TokenManager.activeToken = null;
+          document.getElementById('game-hud').classList.add('hidden');
+          document.getElementById('game-hud').classList.remove('flex');
+          document.getElementById('token-gate-overlay').classList.remove('hidden');
+          Scene3D.orbit.autoRotate = true;
+          showToast('Session locked. Token required to re-enter.', 'info');
+        });
+
+        // Core Gameplay Actions
+        document.getElementById('act-roll').addEventListener('click', () => Game.actionShakePyramid());
+
+        document.getElementById('act-leg-bet').addEventListener('click', () => {
+          openActionModal('🎟️ Choose Leg Betting Tile', (body, close) => {
+            const grid = document.createElement('div');
+            grid.className = 'grid grid-cols-1 gap-2';
+            RACING_IDS.forEach(id => {
+              const def = CAMEL_DEFS.find(c => c.id === id);
+              const pile = Game.legTiles[id] || [];
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.disabled = pile.length === 0;
+              btn.className = 'game-btn w-full px-4 py-3 rounded-xl flex items-center justify-between text-sm font-bold text-white border border-white/20';
+              btn.style.background = `linear-gradient(135deg, ${def.css}, #1c1917)`;
+              btn.innerHTML = `
+                <span>🐪 ${def.name} Camel</span>
+                <span class="font-mono bg-black/35 px-2.5 py-1 rounded-lg">${pile.length ? `Top: ${pile[0]}💰 (${pile.length} left)` : 'Empty'}</span>
+              `;
+              btn.addEventListener('click', () => {
+                close();
+                Game.actionTakeLegBet(id);
+              });
+              grid.appendChild(btn);
+            });
+            body.appendChild(grid);
+          });
+        });
+
+        document.getElementById('act-desert-tile').addEventListener('click', () => {
+          openActionModal('🌴 Place Oasis / Mirage Tile', (body, close) => {
+            const valid = Game.getValidDesertSpaces();
+            if (valid.length === 0) {
+              body.innerHTML = '<p class="text-xs text-rose-300">No valid empty non-adjacent spaces right now.</p>';
+              return;
+            }
+            let selectedType = 'oasis';
+            const toggleRow = document.createElement('div');
+            toggleRow.className = 'grid grid-cols-2 gap-2';
+            toggleRow.innerHTML = `
+              <button id="dt-oasis" type="button" class="py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white border-2 border-emerald-300">🌴 Oasis (+1 fwd)</button>
+              <button id="dt-mirage" type="button" class="py-2 rounded-xl text-xs font-bold bg-stone-800 text-rose-200 border border-rose-400/30">🔥 Mirage (-1 back)</button>
+            `;
+            body.appendChild(toggleRow);
+
+            const bOasis = toggleRow.querySelector('#dt-oasis');
+            const bMirage = toggleRow.querySelector('#dt-mirage');
+            bOasis.onclick = () => {
+              selectedType = 'oasis';
+              bOasis.className = 'py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white border-2 border-emerald-300';
+              bMirage.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-rose-200 border border-rose-400/30';
+            };
+            bMirage.onclick = () => {
+              selectedType = 'mirage';
+              bMirage.className = 'py-2 rounded-xl text-xs font-bold bg-rose-600 text-white border-2 border-rose-300';
+              bOasis.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-emerald-200 border border-emerald-400/30';
+            };
+
+            const lbl = document.createElement('div');
+            lbl.className = 'text-[11px] text-amber-200/75 pt-1';
+            lbl.textContent = 'Select a valid track space (moving camels always land on top):';
+            body.appendChild(lbl);
+
+            const grid = document.createElement('div');
+            grid.className = 'grid grid-cols-4 gap-2';
+            valid.forEach(s => {
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 text-amber-100 font-mono text-xs font-bold border border-amber-400/30';
+              b.textContent = `Space ${s + 1}`;
+              b.onclick = () => {
+                close();
+                Game.actionPlaceDesertTile(s, selectedType);
+              };
+              grid.appendChild(b);
+            });
+            body.appendChild(grid);
+          });
+        });
+
+        document.getElementById('act-race-bet').addEventListener('click', () => {
+          openActionModal('🏆 Secret Overall Race Bet', (body, close) => {
+            const player = Game.players[Game.currentPlayerIdx];
+            if (!player || player.availableRaceCards.length === 0) {
+              body.innerHTML = '<p class="text-xs text-rose-300">You have already used all 5 of your race betting cards.</p>';
+              return;
+            }
+            let kind = 'winner';
+            const toggleRow = document.createElement('div');
+            toggleRow.className = 'grid grid-cols-2 gap-2';
+            toggleRow.innerHTML = `
+              <button id="rb-win" type="button" class="py-2 rounded-xl text-xs font-bold bg-amber-500 text-stone-950 border-2 border-amber-200">🥇 Race Winner</button>
+              <button id="rb-lose" type="button" class="py-2 rounded-xl text-xs font-bold bg-stone-800 text-purple-200 border border-purple-400/30">🐢 Race Loser</button>
+            `;
+            body.appendChild(toggleRow);
+
+            const bWin = toggleRow.querySelector('#rb-win');
+            const bLose = toggleRow.querySelector('#rb-lose');
+            bWin.onclick = () => {
+              kind = 'winner';
+              bWin.className = 'py-2 rounded-xl text-xs font-bold bg-amber-500 text-stone-950 border-2 border-amber-200';
+              bLose.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-purple-200 border border-purple-400/30';
+            };
+            bLose.onclick = () => {
+              kind = 'loser';
+              bLose.className = 'py-2 rounded-xl text-xs font-bold bg-purple-600 text-white border-2 border-purple-300';
+              bWin.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-amber-200 border border-amber-400/30';
+            };
+
+            const list = document.createElement('div');
+            list.className = 'grid grid-cols-1 gap-2 pt-1';
+            player.availableRaceCards.forEach(id => {
+              const def = CAMEL_DEFS.find(c => c.id === id);
+              const b = document.createElement('button');
+              b.type = 'button';
+              b.className = 'game-btn w-full px-4 py-2.5 rounded-xl text-sm font-bold text-white flex items-center justify-between';
+              b.style.background = `linear-gradient(135deg, ${def.css}, #1c1917)`;
+              b.innerHTML = `<span>🐪 ${def.name} Camel</span><span class="text-xs opacity-80">Place Secret Card</span>`;
+              b.onclick = () => {
+                close();
+                Game.actionPlaceOverallBet(id, kind);
+              };
+              list.appendChild(b);
+            });
+            body.appendChild(list);
+          });
+        });
+
+        document.getElementById('close-action-modal').addEventListener('click', () => {
+          document.getElementById('action-modal').classList.add('hidden');
+          document.getElementById('action-modal').classList.remove('flex');
+        });
+
+        // Admin Replay Analyzer Controls
+        document.getElementById('replay-slider').addEventListener('input', e => {
+          ReplayAnalyzer.stopAutoPlay();
+          ReplayAnalyzer.renderMove(parseInt(e.target.value, 10), false);
+        });
+        document.getElementById('replay-first-btn').addEventListener('click', () => {
+          ReplayAnalyzer.stopAutoPlay();
+          ReplayAnalyzer.renderMove(0, true);
+        });
+        document.getElementById('replay-prev-btn').addEventListener('click', () => {
+          ReplayAnalyzer.stopAutoPlay();
+          ReplayAnalyzer.renderMove(ReplayAnalyzer.moveIndex - 1, false);
+        });
+        document.getElementById('replay-next-btn').addEventListener('click', () => {
+          ReplayAnalyzer.stopAutoPlay();
+          ReplayAnalyzer.renderMove(ReplayAnalyzer.moveIndex + 1, false);
+        });
+        document.getElementById('replay-last-btn').addEventListener('click', () => {
+          ReplayAnalyzer.stopAutoPlay();
+          if (ReplayAnalyzer.gameRecord) {
+            ReplayAnalyzer.renderMove(ReplayAnalyzer.gameRecord.events.length - 1, false);
+          }
+        });
+        document.getElementById('replay-play-btn').addEventListener('click', () => ReplayAnalyzer.toggleAutoPlay());
+        document.getElementById('replay-cam-reset').addEventListener('click', () => Scene3D.resetCamera());
+        document.getElementById('replay-exit-btn').addEventListener('click', () => ReplayAnalyzer.close());
+      }
+
+      /* ===================================================================
+         SECTION 8: BOOTSTRAP ON WINDOW LOAD
+         =================================================================== */
+      function animate(ts) {
+        requestAnimationFrame(animate);
+        Scene3D.tick((ts || 0) * 0.001);
+      }
+
+      window.onload = async function () {
+        // Bind all UI controls immediately so Admin Console always works
+        bindUI();
+
+        // Initialize WASM engine & 3D desert scene
+        await WasmCore.init();
+        Scene3D.init();
+        animate(0);
+
+        // Check URL ?token= parameter for direct invite links
+        const params = new URLSearchParams(window.location.search);
+        const urlToken = params.get('token');
+        if (urlToken) {
+          document.getElementById('token-input').value = urlToken;
+          unlockAndStartGame(urlToken);
+        }
+      };
+    })();
+  </script>
+
+</body></html>

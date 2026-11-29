@@ -1,38 +1,60 @@
-# Camel Up v2 — 3D WASM Edition
+# Camel Up v2 — live multiplayer table
 
-A single-file, self-contained 3D board game: five racing camels, two crazy camels,
-pyramid dice, leg betting, desert tiles and secret overall race bets — rendered with
-Three.js in a golden-hour desert arena and gated behind a WASM-signed access token.
+**Play:** https://apps.dymitruk.com/camelup-v2/ (invite link required)
+**Solo (single player, no server):** https://apps.dymitruk.com/camelup-v2/solo.html
 
-**Live:** https://apps.dymitruk.com/camelup-v2/
-**Staging:** https://apps.dymitruk.com/staging/camelup-v2/
+A server-authoritative Camel Up for 2–8 players. The host signs in with the admin PIN,
+mints an invite link and sends it to friends; the first person to open the link sets the
+table size and how many seats are computers, everyone else opens the same link, picks a
+free seat and a name, and the race runs in real time in a 3D desert arena.
 
-## What's inside
+## Architecture
 
-- `index.html` — the whole app: markup, theme, embedded WebAssembly core, 3D scene,
-  event-sourced game engine, admin console and replay analyzer. No build step.
-- CDN dependencies only: Tailwind (runtime), Three.js r128, Tone.js 14.8.49, Google Fonts.
+```
+public/index.html        the client (built from client-template.html + client-controller.js
+                         + the Three.js scene lifted from the solo app)
+public/solo.html         the original single-file browser game, kept for practice
+server/server.js         Node stdlib HTTP server: session cookies, JSON API, SSE
+server/rules.js          pure rules engine: Command -> validate -> Event -> apply -> State
+server/store.js          file event store + snapshots + indexes
+server/test.js           rules, replay and store tests (no dependencies)
+scripts/build-client.py  regenerates public/index.html
+deploy/                  systemd unit + nginx prefix + install script
+```
 
-## Playing
+- **Event sourcing, plain files.** Every table owns `data/tables/<tableId>/events.jsonl`:
+  append-only, one JSON object per line, hash-chained (sha256 over `prev_hash` + the event).
+  State is a fold of that log; the browser never decides an outcome.
+- **Fast projections, no scans.** After every append the projection is written to
+  `state.json` together with the **byte offset** it has consumed, so a restart reads only the
+  tail past that offset. `data/index/tables.json` and `data/index/invites.json` answer
+  "which table does this link point at" and "what is live" without touching old games.
+- **Determinism.** Dice results, camel choice for the grey die and every payout live inside
+  the events, so replaying a log reproduces the state exactly (asserted by the tests).
+- **Identity.** The player session is an HMAC-signed `HttpOnly` cookie
+  (`pid`, `tableId`); the admin session is a separate signed cookie after a server-side PIN
+  check. Actions are only accepted from the player whose turn it is.
+- **Invites.** `CML-XXXX-XXXX` codes are server-side records with a seat cap, expiry and a
+  revoke flag; the link is `…/camelup-v2/?t=CODE`. Tokens are never checked in the browser.
+- **Live updates.** SSE (`/api/stream`) pushes a snapshot after every event; the client falls
+  back to polling if the stream drops.
+- **Bots.** Server-side heuristics act for computer seats about 1.2 s after their turn starts,
+  and are re-scheduled on boot if the process restarts mid-game.
 
-1. Open the app. The token gate blocks play until a valid token is entered.
-2. Open **Admin Console** (default PIN `1234`), issue a token, then hit **Link** to copy a
-   direct invite URL (`?token=CML-XXXX-XXXX`) or **Play Now**.
-3. Pick your name and opponent mode (1 human + 1–3 AI bots, or 2/4 player pass-and-play).
-4. On your turn choose one action: shake the pyramid (+1💰), take a leg bet, place an
-   oasis/mirage tile, or place a secret overall winner/loser bet.
+## Running it locally
 
-## Admin console
+```bash
+node server/server.js            # 127.0.0.1:8120, data under ~/services/camelup-v2/data
+node server/test.js              # rules + store tests
+python3 scripts/build-client.py  # rebuild public/index.html after editing the controller
+```
 
-- PIN-protected (stored in `localStorage`, changeable in the console).
-- Issue, copy, link, revoke and purge tokens; tune the WASM signing salt.
-- Browse every recorded game and scrub it move-by-move in the 3D **Event Replay Analyzer**
-  (slider, prev/next, auto-play), with the event payload and projected standings shown.
+Environment: `CAMELUP_V2_PORT`, `CAMELUP_V2_DATA`, `CAMELUP_V2_PUBLIC`,
+`CAMELUP_V2_BASE` (URL prefix), `CAMELUP_V2_PUBLIC_BASE` (absolute URL used in invite links),
+`CAMELUP_V2_PIN_FILE`, `CAMELUP_V2_SECRET_FILE`.
 
-## Notes
+## Operations
 
-- Tokens are signed in the browser with an embedded WASM FNV-1a hash + salt. This is an
-  *access gate for a game*, not a security boundary: anyone who edits the JS in their own
-  copy can bypass it. It stops casual link sharing, which is what it is for.
-- State lives in the visitor's `localStorage` (tokens, PIN, salt, up to 30 event logs).
-  There is no server and no account.
+See `DEPLOY-LIVE.md`. The service is a **user** systemd unit (`camelup-v2.service`, linger is
+enabled) and nginx proxies `/camelup-v2/` to `127.0.0.1:8120`. The server refuses to start
+without an admin PIN file or the signing secret; both live outside the repo with mode 600.

@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Camel Up v2 — Live Table</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js" crossorigin="anonymous"></script>
+
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: 'Inter', sans-serif; background-color: #1c130a; color: #fef3c7; user-select: none; }
+    .font-display { font-family: 'Cinzel', serif; }
+    #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; touch-action: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .desert-panel {
+      background: linear-gradient(145deg, rgba(35, 22, 12, 0.88), rgba(20, 13, 7, 0.92));
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(245, 185, 86, 0.32);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 228, 168, 0.14);
+    }
+    .game-btn { position: relative; transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45), 0 8px 16px rgba(0, 0, 0, 0.35); }
+    .game-btn:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(1.08); box-shadow: 0 6px 0 rgba(0, 0, 0, 0.45), 0 12px 20px rgba(0, 0, 0, 0.4); }
+    .game-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), 0 4px 8px rgba(0, 0, 0, 0.35); }
+    .game-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.4); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.05); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb { background: rgba(245, 185, 86, 0.35); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(245, 185, 86, 0.6); }
+    @keyframes pulseGlow { 0%,100% { box-shadow: 0 0 12px rgba(245,158,11,.35); } 50% { box-shadow: 0 0 20px rgba(245,158,11,.75); } }
+    .active-turn-glow { animation: pulseGlow 2s infinite; }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-slide-up { animation: slideUp .25s ease-out forwards; }
+    .seat-btn { text-align: left; transition: transform .12s ease, filter .12s ease; }
+    .seat-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.1); }
+    .seat-btn.taken { opacity: .55; }
+    .seat-btn.mine { outline: 2px solid rgba(251,191,36,.9); }
+  </style>
+</head>
+<body>
+
+  <div id="canvas-container"></div>
+  <div id="toast-container" class="fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none w-[92%] max-w-md"></div>
+
+  <!-- ===================== 1. ENTRY / LOBBY ===================== -->
+  <div id="token-gate-overlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-lg p-6 sm:p-8 animate-slide-up relative overflow-hidden max-h-[96vh] overflow-y-auto">
+      <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-600 via-yellow-300 to-amber-600"></div>
+
+      <div class="flex items-center justify-between mb-4">
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+          <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="conn-status">Connecting…</span>
+        </span>
+        <button id="open-admin-from-gate" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition flex items-center gap-1.5 cursor-pointer">
+          <span>🔐</span> Admin
+        </button>
+      </div>
+
+      <div class="text-center mb-5">
+        <div class="text-4xl mb-2">🐪🏜️🎲</div>
+        <h1 class="font-display text-3xl sm:text-4xl font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500">
+          CAMEL UP v2
+        </h1>
+        <p id="gate-subtitle" class="text-xs sm:text-sm text-amber-200/75 mt-1">Live multiplayer table</p>
+      </div>
+
+      <!-- JOIN -->
+      <div id="gate-join-view">
+        <div id="invite-banner" class="hidden mb-4 rounded-xl bg-amber-500/10 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-200/80 flex items-center justify-between gap-2">
+          <span>Table <strong id="invite-label" class="text-amber-200">—</strong></span>
+          <span class="font-mono text-amber-300/80" id="invite-code">—</span>
+        </div>
+
+        <label for="player-name-input" class="block text-xs font-semibold uppercase tracking-wider text-amber-300 mb-2">Your name</label>
+        <input id="player-name-input" type="text" value="Explorer" maxlength="16" autocomplete="off"
+          class="w-full px-4 py-3 mb-4 rounded-xl bg-stone-950/90 border border-amber-500/35 text-amber-100 placeholder-amber-200/30 text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25" />
+
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Pick your seat</span>
+          <span id="seat-availability" class="text-[11px] text-amber-200/60"></span>
+        </div>
+        <div id="seat-grid" class="grid grid-cols-2 gap-2 mb-4"></div>
+
+        <button id="join-btn" type="button" class="game-btn w-full py-3.5 rounded-2xl font-display font-bold text-base tracking-wide text-stone-950 bg-gradient-to-b from-emerald-300 via-emerald-400 to-emerald-500 flex items-center justify-center gap-2">
+          <span>🐪</span> Take a seat
+        </button>
+        <p id="join-error" class="text-xs text-rose-400 mt-2 hidden"></p>
+
+        <div id="paste-invite-wrap" class="mt-4 pt-3 border-t border-amber-500/15 hidden">
+          <label for="paste-invite" class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Have an invite link?</label>
+          <div class="flex gap-2">
+            <input id="paste-invite" type="text" placeholder="Paste the link your host sent" class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
+            <button id="paste-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Open</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LOBBY -->
+      <div id="gate-lobby-view" class="hidden">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Table seats</span>
+          <span id="lobby-status" class="text-[11px] text-amber-200/60"></span>
+        </div>
+        <div id="lobby-seats" class="space-y-2 mb-4"></div>
+
+        <div id="host-controls" class="hidden bg-black/35 rounded-2xl p-4 border border-amber-500/20 mb-3">
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Players at the table</label>
+              <select id="lobby-seat-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Computer players</label>
+              <select id="lobby-ai-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
+            </div>
+          </div>
+          <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+            ▶ Start the race
+          </button>
+          <p id="host-hint" class="text-[11px] text-amber-200/55 mt-2 leading-relaxed">Unfilled seats become computer players when you start.</p>
+        </div>
+
+        <div id="lobby-waiting" class="hidden text-center text-xs text-amber-200/70 bg-black/25 rounded-2xl p-4 mb-3 border border-amber-500/15">
+          Waiting for the host to start the race…
+        </div>
+
+        <div class="pt-3 border-t border-amber-500/15">
+          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Invite friends</label>
+          <div class="flex gap-2">
+            <input id="lobby-invite-link" type="text" readonly class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-[11px] font-mono text-amber-200/80" />
+            <button id="copy-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Copy</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 2. ADMIN CONSOLE ===================== -->
+  <div id="admin-modal" class="fixed inset-0 z-[70] hidden items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-md">
+    <div class="desert-panel rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-amber-500/25 bg-black/30">
+        <div class="flex items-center gap-3">
+          <span class="text-2xl">🛡️</span>
+          <div>
+            <h2 class="font-display text-lg sm:text-xl font-bold text-amber-200">Host Admin Console</h2>
+            <p class="text-xs text-amber-200/60">Issue invite links &amp; watch the tables</p>
+          </div>
+        </div>
+        <button id="close-admin-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">✕ Close</button>
+      </div>
+
+      <div id="admin-pin-view" class="p-8 flex flex-col items-center justify-center text-center">
+        <div class="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-3xl mb-4">🔑</div>
+        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Admin authentication</h3>
+        <p class="text-xs text-amber-200/65 mb-5 max-w-sm">Enter the server host PIN. It lives on the server (not in this page), and is required to mint invite links.</p>
+        <div class="flex gap-2 w-full max-w-xs">
+          <input id="admin-pin-input" type="password" placeholder="Enter PIN" maxlength="24" autocomplete="off"
+            class="flex-1 px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-center font-mono tracking-widest text-amber-100 focus:outline-none focus:border-amber-400" />
+          <button id="admin-pin-submit" type="button" class="game-btn px-5 py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">Login</button>
+        </div>
+        <p id="admin-pin-error" class="text-xs text-rose-400 mt-2 hidden">Wrong PIN.</p>
+      </div>
+
+      <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
+        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🎟️</span> New invite link</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Label</label>
+              <input id="admin-invite-label" type="text" placeholder="e.g. Friday night" maxlength="40"
+                class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Max seats</label>
+              <select id="admin-invite-seats" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
+                <option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Expires</label>
+              <select id="admin-invite-ttl" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
+                <option value="12">12 hours</option>
+                <option value="24" selected>24 hours</option>
+                <option value="168">7 days</option>
+                <option value="0">Never</option>
+              </select>
+            </div>
+            <div class="flex items-end">
+              <button id="issue-invite-btn" type="button" class="game-btn w-full py-2.5 px-4 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">+ Create link</button>
+            </div>
+          </div>
+          <div id="new-invite-box" class="hidden mt-3 rounded-xl bg-emerald-500/10 border border-emerald-400/30 p-3">
+            <div class="text-[11px] uppercase tracking-wider text-emerald-300 mb-1">Share this link</div>
+            <div class="flex gap-2">
+              <input id="new-invite-url" type="text" readonly class="flex-1 px-3 py-2 rounded-lg bg-stone-950 border border-emerald-500/30 text-[11px] font-mono text-emerald-100" />
+              <button id="copy-new-invite" type="button" class="px-3 py-2 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-100 text-xs font-semibold">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/20">
+          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2">
+            <span>📋</span> Invites <span id="invite-count-badge" class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-200">0</span>
+          </h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead><tr class="border-b border-amber-500/20 text-amber-300/80 uppercase tracking-wider">
+                <th class="py-2 pr-3">Code</th><th class="py-2 pr-3">Label</th><th class="py-2 pr-3">Table</th><th class="py-2 text-right">Actions</th>
+              </tr></thead>
+              <tbody id="admin-invites-tbody" class="divide-y divide-amber-500/10"></tbody>
+            </table>
+          </div>
+          <div id="admin-invites-empty" class="text-center py-6 text-xs text-amber-200/50 hidden">No invites yet.</div>
+        </div>
+
+        <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How it works</h4>
+          <ul class="text-[11px] text-amber-200/70 space-y-1 list-disc list-inside">
+            <li>The first person to open an invite link becomes the host and sets seats + computer players.</li>
+            <li>Everyone else opens the same link, picks a free seat and a name.</li>
+            <li>The server owns the dice, the rules and the event log; the browser only sends actions.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<!--__HUD_AND_MODALS__-->
+
+  <script>
+/*__APP__*/
+  </script>
+
+</body>
+</html>
