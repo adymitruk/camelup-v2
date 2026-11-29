@@ -55,6 +55,13 @@ Environment: `CAMELUP_V2_PORT`, `CAMELUP_V2_DATA`, `CAMELUP_V2_PUBLIC`,
 
 ## Operations
 
-See `DEPLOY-LIVE.md`. The service is a **user** systemd unit (`camelup-v2.service`, linger is
-enabled) and nginx proxies `/camelup-v2/` to `127.0.0.1:8120`. The server refuses to start
-without an admin PIN file or the signing secret; both live outside the repo with mode 600.
+There is deliberately **no systemd unit** — it is a plain web app backed by one Node process:
+
+```bash
+deploy/run.sh start|stop|restart|status
+```
+
+nginx proxies `/camelup-v2/` to `127.0.0.1:8120` (one sudo install, see `DEPLOY-LIVE.md`).
+The very first visit to **Admin** asks you to set the admin password once; it is stored as a
+salted scrypt hash at `~/.hermes/credentials/camelup-v2-admin-password` (mode 600) and every
+admin session is tied to its fingerprint, so changing it signs out old sessions.

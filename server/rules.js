@@ -33,9 +33,10 @@ function createState() {
     inviteCode: null,
     round: 0,
     hostPid: null,
+    hostSid: null,
     seatCount: 4,
     aiCount: 0,
-    seats: [],                 // humans in the lobby: {seat, pid, name}
+    seats: [],                 // seats: {seat, sid, pid, name} — sid = the browser session that controls it
     players: [],
     leg: 1,
     currentPlayerIdx: 0,
@@ -124,10 +125,15 @@ function apply(prevState, event) {
     }
 
     case 'PLAYER_JOINED': {
-      if (!state.seats.some((s) => s.pid === p.pid)) {
-        state.seats.push({ seat: p.seat, pid: p.pid, name: p.name });
+      const sid = p.sid || p.pid;
+      const pid = p.pid || `p-${p.seat}-${String(sid).slice(0, 6)}`;
+      if (!state.seats.some((s) => s.pid === pid)) {
+        state.seats.push({ seat: p.seat, sid, pid, name: p.name });
         state.seats.sort((a, b) => a.seat - b.seat);
-        if (!state.hostPid) state.hostPid = p.pid;
+        if (!state.hostSid && !state.hostPid) {
+          state.hostSid = sid;
+          state.hostPid = sid;
+        }
         log(state, `${p.name} joined seat ${p.seat + 1}.`);
       }
       break;
@@ -135,9 +141,13 @@ function apply(prevState, event) {
 
     case 'PLAYER_LEFT': {
       const before = state.seats.length;
-      state.seats = state.seats.filter((s) => s.pid !== p.pid);
+      state.seats = state.seats.filter((s) => s.pid !== p.pid && s.sid !== p.sid);
       if (state.seats.length !== before) log(state, `${p.name} left the table.`);
-      if (state.hostPid === p.pid) state.hostPid = state.seats[0] ? state.seats[0].pid : null;
+      const first = state.seats[0];
+      if ((state.hostSid === p.sid || state.hostPid === p.pid) && first) {
+        state.hostSid = first.sid;
+        state.hostPid = first.sid;
+      }
       break;
     }
 
@@ -152,7 +162,8 @@ function apply(prevState, event) {
       state.phase = 'playing';
       state.round += 1;
       state.players = p.players.map((pl, idx) => ({
-        id: pl.pid,
+        id: pl.pid || pl.id,
+        sid: pl.sid || pl.pid || pl.id,
         name: pl.name,
         isAI: !!pl.isAI,
         seat: pl.seat,

@@ -103,13 +103,16 @@
 
       function myPlayer(st) {
         if (!State.view || !State.view.you) return null;
-        return st.players.find((p) => p.id === State.view.you.pid) || null;
+        const sid = State.view.you.sid;
+        const cur = st.players[st.currentPlayerIdx];
+        if (cur && cur.sid === sid) return cur;
+        return st.players.find((p) => p.sid === sid) || null;
       }
 
       function isMyTurn(st) {
         if (!State.view || st.phase !== 'playing' || st.gameOver) return false;
         const cur = st.players[st.currentPlayerIdx];
-        return !!(cur && State.view.you.pid && cur.id === State.view.you.pid);
+        return !!(cur && State.view.you.sid && cur.sid === State.view.you.sid);
       }
 
       /* ---------------- boot / join ---------------- */
@@ -370,8 +373,12 @@
           const isHumanSeat = seat < humans;
           if (human) {
             row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/25';
+            const mine = human.sid === view.you.sid;
+            const hostSession = st.hostSid || st.hostPid;
+            const hostSeats = st.seats.filter((s) => s.sid === hostSession).map((s) => s.seat);
+            const isHostSeat = human.sid === hostSession && human.seat === Math.min(...hostSeats);
             row.innerHTML = `<span class="text-sm font-semibold text-amber-100">${SEAT_ICONS[seat % 8]} ${esc(human.name)}</span>
-              <span class="text-[10px] uppercase tracking-wider text-amber-300/70">${human.pid === st.hostPid ? 'Host' : (view.you.pid === human.pid ? 'You' : 'Seated')}</span>`;
+              <span class="text-[10px] uppercase tracking-wider ${mine ? 'text-emerald-300' : 'text-amber-300/70'}">${isHostSeat ? 'Host' : (mine ? 'This screen' : 'Remote')}</span>`;
           } else if (isHumanSeat) {
             row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-dashed border-amber-500/25';
             row.innerHTML = `<span class="text-sm text-amber-200/60">${SEAT_ICONS[seat % 8]} Open seat</span><span class="text-[10px] text-amber-300/50">waiting</span>`;
@@ -382,8 +389,9 @@
           list.appendChild(row);
         }
 
-        $('lobby-status').textContent = `${st.seats.length} human · ${st.aiCount} bot${st.aiCount === 1 ? '' : 's'} planned`;
+        $('lobby-status').textContent = `${st.seats.length} human seat${st.seats.length === 1 ? '' : 's'} · ${st.aiCount} bot${st.aiCount === 1 ? '' : 's'} planned`;
         $('lobby-invite-link').value = inviteLink();
+        renderAddPlayer(st, view);
 
         const controls = $('host-controls');
         controls.classList.toggle('hidden', !isHost);
@@ -410,6 +418,45 @@
           $('start-game-btn').disabled = st.seats.length === 0;
           $('host-hint').textContent = `${st.seats.length} human seat${st.seats.length === 1 ? '' : 's'} filled — unfilled seats become computer players.`;
         }
+      }
+
+      function renderAddPlayer(st, view) {
+        let host = $('lobby-add-player');
+        if (!host) {
+          host = document.createElement('div');
+          host.id = 'lobby-add-player';
+          host.className = 'mb-4';
+          $('lobby-seats').after(host);
+        }
+        const humans = Math.max(1, st.seatCount - st.aiCount);
+        const free = [];
+        for (let s = 0; s < humans; s++) {
+          if (!st.seats.some((row) => row.seat === s)) free.push(s);
+        }
+        if (!free.length) {
+          host.innerHTML = '<p class="text-[11px] text-amber-200/45">Every seat is taken.</p>';
+          return;
+        }
+        host.innerHTML = `<button id="show-add-player" type="button" class="w-full py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold border border-amber-500/20">+ Add a player on this screen</button>
+          <div id="add-player-form" class="hidden mt-2 flex gap-2">
+            <input id="add-player-name" maxlength="16" placeholder="Name" class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
+            <select id="add-player-seat" class="px-2 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100">${free.map((s) => `<option value="${s}">Seat ${s + 1}</option>`).join('')}</select>
+            <button id="add-player-btn" type="button" class="px-3 py-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-100 text-xs font-bold">Add</button>
+          </div>`;
+        $('show-add-player').addEventListener('click', () => $('add-player-form').classList.toggle('hidden'));
+        $('add-player-btn').addEventListener('click', async () => {
+          const name = $('add-player-name').value.trim();
+          if (!name) { showToast('Give the player a name.', 'error'); return; }
+          try {
+            const v = await api('api/seat/add', {
+              method: 'POST',
+              body: { name, seat: Number($('add-player-seat').value) }
+            });
+            render(v);
+          } catch (err) {
+            showToast(err.message, 'error');
+          }
+        });
       }
 
       function syncScene(st) {
@@ -445,13 +492,13 @@
         strip.innerHTML = '';
         st.players.forEach((p, idx) => {
           const isCurr = idx === st.currentPlayerIdx && st.phase === 'playing';
-          const isMe = view.you.pid === p.id;
+          const isMe = p.sid === view.you.sid;
           const card = document.createElement('div');
           card.className = `px-2.5 py-1 rounded-xl text-xs flex items-center gap-2 whitespace-nowrap border transition ${
             isCurr ? 'bg-amber-500/25 border-amber-400 text-amber-100 active-turn-glow'
                    : 'bg-black/30 border-amber-500/15 text-amber-200/75'
           }`;
-          card.innerHTML = `<span class="font-semibold">${esc(p.name)}${p.isAI ? ' 🤖' : ''}${isMe ? ' (you)' : ''}</span>
+          card.innerHTML = `<span class="font-semibold">${esc(p.name)}${p.isAI ? ' 🤖' : ''}${isMe ? ' •' : ''}</span>
             <span class="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-amber-300">${p.coins}💰</span>`;
           strip.appendChild(card);
         });
@@ -483,8 +530,11 @@
           banner.textContent = 'Race over — final standings';
           dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
         } else if (cur) {
-          const mine = view.you.pid === cur.id;
-          banner.textContent = mine ? 'Your turn — choose an action' : `${cur.name}${cur.isAI ? ' 🤖' : ''} is choosing…`;
+          const mine = cur.sid === view.you.sid;
+          const mySeats = (view.you.seats || []).length;
+          banner.textContent = mine
+            ? (mySeats > 1 ? `Your turn — ${cur.name} (this screen)` : 'Your turn — choose an action')
+            : `${cur.name}${cur.isAI ? ' 🤖' : ''} is choosing…`;
           dot.className = `w-2 h-2 rounded-full ${mine ? 'bg-amber-400' : 'bg-amber-400/40'}`;
         }
       }
@@ -565,8 +615,8 @@
 
       function openDesertModal() {
         const st = State.view.state;
-        const pid = State.view.you.pid;
-        const valid = validDesertSpaces(st, pid);
+        const me = myPlayer(st);
+        const valid = validDesertSpaces(st, me ? me.id : '');
         openActionModal('🌴 Place your oasis / mirage', (body, close) => {
           if (!valid.length) {
             body.innerHTML = '<p class="text-xs text-rose-300">No valid space right now.</p>';
@@ -707,12 +757,26 @@
 
       /* ---------------- admin ---------------- */
 
+      const adminViews = ['admin-setup-view', 'admin-pin-view', 'admin-dashboard-view'];
+
+      function showAdminView(id) {
+        adminViews.forEach((v) => {
+          const el = $(v);
+          if (!el) return;
+          const on = v === id;
+          el.classList.toggle('hidden', !on);
+          // Only the centred setup/login cards are flex containers; the dashboard must stay block.
+          if (v !== 'admin-dashboard-view') el.classList.toggle('flex', on);
+        });
+      }
+
       async function openAdmin() {
         const modal = $('admin-modal');
         modal.classList.remove('hidden');
         modal.classList.add('flex');
         $('admin-pin-error').classList.add('hidden');
-        await loadInvites();
+        $('admin-setup-error').classList.add('hidden');
+        await refreshAdmin();
       }
 
       function closeAdmin() {
@@ -721,18 +785,84 @@
         modal.classList.remove('flex');
       }
 
+      async function refreshAdmin() {
+        try {
+          const status = await api('api/admin/status');
+          State.admin = !!status.loggedIn;
+          if (!status.configured) { showAdminView('admin-setup-view'); return; }
+          if (!status.loggedIn) { showAdminView('admin-pin-view'); return; }
+          showAdminView('admin-dashboard-view');
+          await loadInvites();
+        } catch (err) {
+          showToast(err.message, 'error');
+          showAdminView('admin-pin-view');
+        }
+      }
+
+      async function submitSetup() {
+        const pw = $('admin-setup-password').value;
+        const again = $('admin-setup-confirm').value;
+        const errEl = $('admin-setup-error');
+        errEl.classList.add('hidden');
+        if (pw.length < 8) { errEl.textContent = 'Use at least 8 characters.'; errEl.classList.remove('hidden'); return; }
+        if (pw !== again) { errEl.textContent = 'The two entries do not match.'; errEl.classList.remove('hidden'); return; }
+        try {
+          await api('api/admin/setup', { method: 'POST', body: { password: pw } });
+          $('admin-setup-password').value = '';
+          $('admin-setup-confirm').value = '';
+          showToast('Admin password saved.', 'success');
+          await refreshAdmin();
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.classList.remove('hidden');
+        }
+      }
+
+      async function submitAdminLogin() {
+        const pw = $('admin-password-input').value;
+        if (!pw) return;
+        try {
+          await api('api/admin/login', { method: 'POST', body: { password: pw } });
+          $('admin-password-input').value = '';
+          $('admin-pin-error').classList.add('hidden');
+          await refreshAdmin();
+        } catch (err) {
+          $('admin-pin-error').textContent = err.message;
+          $('admin-pin-error').classList.remove('hidden');
+        }
+      }
+
+      async function changePassword() {
+        const current = $('admin-current-password').value;
+        const next = $('admin-new-password').value;
+        if (next.length < 8) { showToast('New password needs 8+ characters.', 'error'); return; }
+        try {
+          await api('api/admin/change-password', { method: 'POST', body: { current, password: next } });
+          $('admin-current-password').value = '';
+          $('admin-new-password').value = '';
+          showToast('Admin password changed.', 'success');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
+
+      function expiresLabel(inv) {
+        if (!inv.expiresAt) return 'never';
+        const ms = inv.expiresAt - Date.now();
+        if (ms <= 0) return 'expired';
+        const h = Math.floor(ms / 3600000);
+        if (h >= 48) return `in ${Math.floor(h / 24)}d`;
+        if (h >= 1) return `in ${h}h`;
+        return `in ${Math.max(1, Math.floor(ms / 60000))}m`;
+      }
+
       async function loadInvites() {
         try {
           const data = await api('api/admin/invites');
-          State.admin = true;
-          $('admin-pin-view').classList.add('hidden');
-          $('admin-dashboard-view').classList.remove('hidden');
           renderInvites(data.invites);
         } catch (err) {
-          State.admin = false;
-          $('admin-pin-view').classList.remove('hidden');
-          $('admin-dashboard-view').classList.add('hidden');
-          if (err.status !== 401) showToast(err.message, 'error');
+          if (err.status === 401) { State.admin = false; showAdminView('admin-pin-view'); }
+          else showToast(err.message, 'error');
         }
       }
 
@@ -743,41 +873,31 @@
         $('admin-invites-empty').classList.toggle('hidden', invites.length > 0);
         invites.forEach((inv) => {
           const t = inv.table;
-          const tableText = t ? `${t.phase}${t.players && t.players.length ? ` · ${t.players.join(', ')}` : ''}` : 'not opened';
+          const tableText = t
+            ? `${t.phase}${t.players && t.players.length ? ` · ${t.players.length}p` : ''}`
+            : 'not opened';
           const tr = document.createElement('tr');
-          tr.innerHTML = `<td class="py-2 pr-3 font-mono font-bold text-amber-200">${esc(inv.code)}</td>
-            <td class="py-2 pr-3 text-amber-100/80">${esc(inv.label)}</td>
-            <td class="py-2 pr-3 text-amber-200/70 text-[11px]">${esc(tableText)}</td>
+          tr.innerHTML = `<td class="py-2 pr-3 text-amber-100/90 font-semibold">${esc(inv.label)}</td>
+            <td class="py-2 pr-3 font-mono text-amber-200/80 text-[11px]">${esc(inv.code)}</td>
+            <td class="py-2 pr-3 text-[11px] ${inv.revoked ? 'text-rose-300' : 'text-amber-200/70'}">${inv.revoked ? 'revoked' : expiresLabel(inv)}</td>
+            <td class="py-2 pr-3 text-[11px] text-amber-200/70">${esc(tableText)}</td>
             <td class="py-2 text-right whitespace-nowrap space-x-1">
               <button data-act="link" class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200">Copy link</button>
-              ${inv.revoked ? '<span class="text-rose-300 text-[11px]">revoked</span>'
-                : '<button data-act="revoke" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200">Revoke</button>'}
+              ${inv.revoked ? '' : '<button data-act="revoke" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200">Revoke</button>'}
             </td>`;
           tr.querySelector('[data-act="link"]').addEventListener('click', () => copyText(inv.url, 'Invite link copied'));
           const rev = tr.querySelector('[data-act="revoke"]');
           if (rev) rev.addEventListener('click', async () => {
-            try { await api('api/admin/revoke', { method: 'POST', body: { code: inv.code } }); await loadInvites(); showToast('Invite revoked.', 'info'); }
+            try { await api('api/admin/revoke', { method: 'POST', body: { code: inv.code } }); await loadInvites(); showToast('Link revoked.', 'info'); }
             catch (err) { showToast(err.message, 'error'); }
           });
           tbody.appendChild(tr);
         });
       }
 
-      async function submitAdminPin() {
-        const pin = $('admin-pin-input').value.trim();
-        if (!pin) return;
-        try {
-          await api('api/admin/login', { method: 'POST', body: { pin } });
-          $('admin-pin-input').value = '';
-          $('admin-pin-error').classList.add('hidden');
-          await loadInvites();
-        } catch (err) {
-          $('admin-pin-error').textContent = err.message;
-          $('admin-pin-error').classList.remove('hidden');
-        }
-      }
-
       async function issueInvite() {
+        const btn = $('issue-invite-btn');
+        btn.disabled = true;
         try {
           const data = await api('api/admin/invite', {
             method: 'POST',
@@ -789,10 +909,13 @@
           });
           $('new-invite-box').classList.remove('hidden');
           $('new-invite-url').value = data.invite.url;
+          $('admin-invite-label').value = '';
           await loadInvites();
-          showToast('Invite link created.', 'success');
+          showToast('Link created — copy it from the green box.', 'success');
         } catch (err) {
           showToast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
         }
       }
 
@@ -851,8 +974,11 @@
         $('open-admin-from-gate').addEventListener('click', openAdmin);
         $('btn-hud-admin').addEventListener('click', openAdmin);
         $('close-admin-btn').addEventListener('click', closeAdmin);
-        $('admin-pin-submit').addEventListener('click', submitAdminPin);
-        $('admin-pin-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAdminPin(); });
+        $('admin-pin-submit').addEventListener('click', submitAdminLogin);
+        $('admin-password-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAdminLogin(); });
+        $('admin-setup-btn').addEventListener('click', submitSetup);
+        $('admin-setup-confirm').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitSetup(); });
+        $('admin-change-password-btn').addEventListener('click', changePassword);
         $('issue-invite-btn').addEventListener('click', issueInvite);
         $('copy-new-invite').addEventListener('click', () => copyText($('new-invite-url').value, 'Invite link copied'));
 

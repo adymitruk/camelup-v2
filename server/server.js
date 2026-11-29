@@ -24,13 +24,14 @@ const os = require('os');
 const crypto = require('crypto');
 const { Store } = require('./store');
 const rules = require('./rules');
+const auth = require('./auth');
 
 const ENV = process.env;
 const PORT = Number(ENV.CAMELUP_V2_PORT || 8120);
 const BASE_PATH = (ENV.CAMELUP_V2_BASE || '/camelup-v2').replace(/\/$/, '');
 const DATA_DIR = ENV.CAMELUP_V2_DATA || path.join(os.homedir(), 'services', 'camelup-v2', 'data');
 const PUBLIC_DIR = ENV.CAMELUP_V2_PUBLIC || path.join(__dirname, '..', 'public');
-const PIN_FILE = ENV.CAMELUP_V2_PIN_FILE || path.join(os.homedir(), '.hermes', 'credentials', 'camelup-v2-admin-pin');
+const PASSWORD_FILE = ENV.CAMELUP_V2_PASSWORD_FILE || path.join(os.homedir(), '.hermes', 'credentials', 'camelup-v2-admin-password');
 const SECRET_FILE = ENV.CAMELUP_V2_SECRET_FILE || path.join(os.homedir(), 'services', 'camelup-v2', 'secret.key');
 const PUBLIC_BASE = ENV.CAMELUP_V2_PUBLIC_BASE || '';   // e.g. https://apps.dymitruk.com/camelup-v2
 
@@ -167,16 +168,38 @@ function playerSession(req) {
 }
 
 function adminSession(req) {
-  return verify(cookieValue(req, 'camelup_v2_admin'), 12 * 3600 * 1000);
+  const sess = verify(cookieValue(req, 'camelup_v2_admin'), 12 * 3600 * 1000);
+  if (!sess || !sess.admin) return null;
+  // A changed (or removed) password invalidates every existing admin cookie.
+  if (sess.pwf !== passwordFingerprint()) return null;
+  return sess;
 }
 
-function viewFor(tableId, pid) {
+function passwordFingerprint() {
+  try {
+    const raw = fs.readFileSync(PASSWORD_FILE, 'utf8').trim();
+    return crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+  } catch {
+    return 'none';
+  }
+}
+
+function isHost(state, sid) {
+  return !!sid && (state.hostSid === sid || state.hostPid === sid);
+}
+
+function currentPlayer(state) {
+  return state.players[state.currentPlayerIdx] || null;
+}
+
+function viewFor(tableId, sid) {
   const d = store.load(tableId);
   if (!d) return null;
   const state = d.state;
-  const seatRow = state.seats.find((s) => s.pid === pid) || null;
-  const player = state.players.find((p) => p.id === pid) || null;
+  const mySeats = state.seats.filter((s) => s.sid === sid);
+  const myPlayers = state.players.filter((p) => p.sid === sid);
   const inv = store.invite(state.inviteCode);
+  const cur = currentPlayer(state);
   return {
     tableId,
     seq: d.seq,
@@ -184,12 +207,13 @@ function viewFor(tableId, pid) {
     invite: inv ? { code: inv.code, label: inv.label, maxSeats: inv.maxSeats, expiresAt: inv.expiresAt } : null,
     state,
     you: {
-      pid: pid || null,
-      seat: seatRow ? seatRow.seat : (player ? player.seat : null),
-      name: seatRow ? seatRow.name : (player ? player.name : null),
-      isHost: !!(pid && state.hostPid === pid),
-      isPlayer: !!player,
-      isCurrent: !!(player && state.players[state.currentPlayerIdx] && state.players[state.currentPlayerIdx].id === pid)
+      sid: sid || null,
+      seats: mySeats.map((s) => ({ seat: s.seat, name: s.name, pid: s.pid })),
+      seat: mySeats.length ? mySeats[0].seat : (myPlayers[0] ? myPlayers[0].seat : null),
+      name: mySeats.length ? mySeats[0].name : (myPlayers[0] ? myPlayers[0].name : null),
+      isHost: isHost(state, sid),
+      isPlayer: myPlayers.length > 0,
+      isCurrent: !!(cur && sid && cur.sid === sid)
     }
   };
 }
@@ -205,7 +229,7 @@ function inviteUrl(req, code) {
 /* SSE                                                                 */
 /* ------------------------------------------------------------------ */
 
-function subscribe(tableId, req, res, pid) {
+function subscribe(tableId, req, res, sid) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-store, no-transform',
@@ -215,7 +239,7 @@ function subscribe(tableId, req, res, pid) {
   res.write('retry: 3000\n\n');
   res.write(`event: hello\ndata: ${JSON.stringify({ tableId, seq: (store.load(tableId) || {}).seq || 0 })}\n\n`);
   if (!sseClients.has(tableId)) sseClients.set(tableId, new Set());
-  const client = { res, pid };
+  const client = { res, sid };
   sseClients.get(tableId).add(client);
   req.on('close', () => {
     const set = sseClients.get(tableId);
@@ -230,7 +254,7 @@ function broadcast(tableId) {
   if (!d) return;
   for (const client of [...set]) {
     try {
-      const view = viewFor(tableId, client.pid);
+      const view = viewFor(tableId, client.sid);
       client.res.write(`event: state\ndata: ${JSON.stringify(view)}\n\n`);
     } catch {
       try { client.res.end(); } catch { /* ignore */ }
@@ -278,10 +302,11 @@ function startRound(tableId) {
   for (let seat = 0; seat < seatCount; seat++) {
     const human = bySeat.get(seat);
     if (human) {
-      players.push({ pid: human.pid, name: human.name, seat, isAI: false });
+      players.push({ pid: human.pid, sid: human.sid, name: human.name, seat, isAI: false });
     } else {
       players.push({
         pid: `ai-${tableId}-${seat}`,
+        sid: `bot-${tableId}-${seat}`,
         name: rules.AI_NAMES[aiIdx % rules.AI_NAMES.length],
         seat,
         isAI: true
@@ -436,6 +461,25 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+function seatPlan(state, sid, wanted) {
+  const humanSeats = Math.max(1, state.seatCount - state.aiCount);
+  const taken = new Map(state.seats.map((s) => [s.seat, s]));
+  if (wanted !== null && wanted !== undefined && wanted !== '') {
+    const seat = Number(wanted);
+    if (!Number.isInteger(seat) || seat < 0 || seat >= humanSeats) return { error: 'That seat is not available.' };
+    const row = taken.get(seat);
+    if (row) {
+      if (row.sid === sid) return { seat, already: true };
+      return { error: 'That seat is taken — pick another one.' };
+    }
+    return { seat };
+  }
+  for (let i = 0; i < humanSeats; i++) {
+    if (!taken.has(i)) return { seat: i };
+  }
+  return { error: 'No free seats on this table.' };
+}
+
 async function route(req, res, pathname, query) {
   const method = req.method;
 
@@ -472,67 +516,89 @@ async function route(req, res, pathname, query) {
     const body = await readBody(req);
     const token = String(body.token || query.get('t') || '').trim().toUpperCase();
     const name = sanitizeName(body.name) || 'Explorer';
-
-    // Reconnect: no token, valid cookie, table still exists.
     const existing = playerSession(req);
-    if (!token && existing && store.load(existing.tableId)) {
-      const view = viewFor(existing.tableId, existing.pid);
-      if (view) return sendJson(res, 200, { ...view, resumed: true });
+    const sid = existing && existing.sid ? existing.sid : crypto.randomBytes(9).toString('hex');
+
+    // Reconnect with no new invite: the cookie names the table.
+    if (!token) {
+      if (!existing || !store.load(existing.tableId)) {
+        return sendJson(res, 400, { error: 'An invite link is required.' });
+      }
+      const view = viewFor(existing.tableId, sid);
+      if (!view) return sendJson(res, 404, { error: 'Table not found.' });
+      return sendJson(res, 200, { ...view, resumed: true });
     }
-    if (!token) return sendJson(res, 400, { error: 'An invite link is required.' });
 
     const usable = store.inviteUsable(token);
     if (!usable.ok) return sendJson(res, 403, { error: usable.error });
-    const invite = usable.invite;
 
+    let invite = usable.invite;
     let tableId = invite.tableId;
     if (!tableId) {
       tableId = store.createTable(invite);
-      tableId = store.invite(token).tableId;
+      invite = store.invite(token);
+      tableId = invite.tableId;
     }
 
     const d = store.load(tableId);
     if (!d) return sendJson(res, 500, { error: 'Could not open the table.' });
     const st = d.state;
+    const mine = st.seats.filter((s) => s.sid === sid);
 
-    // Existing seat in this table?
-    const seated = st.seats.find((s) => s.pid === (existing && existing.pid));
-    if (!seated && st.phase === 'playing') {
-      return sendJson(res, 409, { error: 'The race is already running. Ask the host for a seat next round.' });
-    }
-    if (!seated && st.phase === 'finished') {
-      return sendJson(res, 409, { error: 'This race has finished. Ask the host to open a new round.' });
+    // Mid-game: only browsers that already own a seat may come back.
+    if (st.phase !== 'lobby') {
+      if (!mine.length) {
+        return sendJson(res, 409, {
+          error: st.phase === 'finished'
+            ? 'This race has finished. Ask the host to open a new round.'
+            : 'The race is already running. Ask the host for a seat next round.'
+        });
+      }
+      setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
+      return sendJson(res, 200, { ...viewFor(tableId, sid), resumed: true });
     }
 
-    if (!seated) {
-      const humanSeats = Math.max(1, st.seatCount - st.aiCount);
-      const taken = new Set(st.seats.map((s) => s.seat));
-      let seat = body.seat === undefined || body.seat === null ? null : Number(body.seat);
-      if (seat === null || !Number.isInteger(seat) || seat < 0 || seat >= humanSeats || taken.has(seat)) {
-        for (let i = 0; i < humanSeats; i++) {
-          if (!taken.has(i)) { seat = i; break; }
-        }
-      }
-      if (seat === null || seat === undefined) {
-        return sendJson(res, 409, { error: 'No human seats left on this table.' });
-      }
-      const pid = existing && !seated ? existing.pid : crypto.randomBytes(9).toString('hex');
-      append(tableId, { type: 'PLAYER_JOINED', payload: { pid, name, seat } }, pid);
-      setCookie(res, 'camelup_v2_player', sign({ pid, tableId, iat: Date.now() }), { secure: isSecure(req) });
-      const view = viewFor(tableId, pid);
+    // Lobby: with a seat request we add a player on this screen; without one we resume.
+    const wanted = body.seat === undefined || body.seat === null || body.seat === '' ? null : body.seat;
+    if (wanted === null && mine.length) {
+      setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
+      return sendJson(res, 200, { ...viewFor(tableId, sid), resumed: true });
+    }
+
+    const plan = seatPlan(st, sid, wanted);
+    if (plan.error) return sendJson(res, 409, { error: plan.error });
+    if (!plan.already) {
+      const pid = `p-${plan.seat}-${crypto.randomBytes(3).toString('hex')}`;
+      append(tableId, { type: 'PLAYER_JOINED', payload: { seat: plan.seat, sid, pid, name } }, sid);
       broadcast(tableId);
-      return sendJson(res, 200, { ...view, joined: true });
     }
+    setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
+    return sendJson(res, 200, { ...viewFor(tableId, sid), joined: true });
+  }
 
-    const pid = existing ? existing.pid : seated.pid;
-    setCookie(res, 'camelup_v2_player', sign({ pid, tableId, iat: Date.now() }), { secure: isSecure(req) });
-    return sendJson(res, 200, { ...viewFor(tableId, pid), resumed: true });
+  if (pathname === '/api/seat/add' && method === 'POST') {
+    const sess = playerSession(req);
+    if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    const d = store.load(sess.tableId);
+    if (!d) return sendJson(res, 404, { error: 'Table not found.' });
+    if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race already started.' });
+    const body = await readBody(req);
+    const name = sanitizeName(body.name);
+    if (!name) return sendJson(res, 400, { error: 'Give the player a name.' });
+    const plan = seatPlan(d.state, sess.sid, body.seat);
+    if (plan.error) return sendJson(res, 409, { error: plan.error });
+    if (!plan.already) {
+      const pid = `p-${plan.seat}-${crypto.randomBytes(3).toString('hex')}`;
+      append(sess.tableId, { type: 'PLAYER_JOINED', payload: { seat: plan.seat, sid: sess.sid, pid, name } }, sess.sid);
+      broadcast(sess.tableId);
+    }
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
   if (pathname === '/api/state' && method === 'GET') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
-    const view = viewFor(sess.tableId, sess.pid);
+    const view = viewFor(sess.tableId, sess.sid);
     if (!view) return sendJson(res, 404, { error: 'Table not found.' });
     return sendJson(res, 200, view);
   }
@@ -541,7 +607,7 @@ async function route(req, res, pathname, query) {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
     if (!store.load(sess.tableId)) return sendJson(res, 404, { error: 'Table not found.' });
-    return subscribe(sess.tableId, req, res, sess.pid);
+    return subscribe(sess.tableId, req, res, sess.sid);
   }
 
   if (pathname === '/api/config' && method === 'POST') {
@@ -550,7 +616,7 @@ async function route(req, res, pathname, query) {
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
     const st = d.state;
-    if (st.hostPid !== sess.pid) return sendJson(res, 403, { error: 'Only the host can change the table.' });
+    if (!isHost(st, sess.sid)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
     if (st.phase !== 'lobby') return sendJson(res, 409, { error: 'The table is already playing.' });
 
     const body = await readBody(req);
@@ -563,9 +629,9 @@ async function route(req, res, pathname, query) {
     if (highestSeat >= humanSeats) {
       return sendJson(res, 409, { error: 'Those settings would remove a seated player.' });
     }
-    append(sess.tableId, { type: 'SEAT_CONFIGURED', payload: { seatCount, aiCount } }, sess.pid);
+    append(sess.tableId, { type: 'SEAT_CONFIGURED', payload: { seatCount, aiCount } }, sess.sid);
     broadcast(sess.tableId);
-    return sendJson(res, 200, viewFor(sess.tableId, sess.pid));
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
   if (pathname === '/api/start' && method === 'POST') {
@@ -573,13 +639,13 @@ async function route(req, res, pathname, query) {
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    if (d.state.hostPid !== sess.pid) return sendJson(res, 403, { error: 'Only the host can start the race.' });
+    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can start the race.' });
     if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
     if (!d.state.seats.length) return sendJson(res, 409, { error: 'Nobody is seated yet.' });
     startRound(sess.tableId);
     broadcast(sess.tableId);
     postProcess(sess.tableId);
-    return sendJson(res, 200, viewFor(sess.tableId, sess.pid));
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
   if (pathname === '/api/action' && method === 'POST') {
@@ -591,9 +657,13 @@ async function route(req, res, pathname, query) {
     if (body.expectedSeq !== undefined && Number(body.expectedSeq) !== d.seq) {
       return sendJson(res, 409, { error: 'The table moved on — refreshing.', seq: d.seq });
     }
-    const result = doAction(sess.tableId, sess.pid, body.action || body);
+    const cur = currentPlayer(d.state);
+    if (!cur) return sendJson(res, 409, { error: 'There is no turn to take.' });
+    if (cur.isAI) return sendJson(res, 409, { error: 'The computer is playing. Wait for your seat.' });
+    if (cur.sid !== sess.sid) return sendJson(res, 409, { error: 'It is not your turn.' });
+    const result = doAction(sess.tableId, cur.id, body.action || body);
     if (result.status !== 200) return sendJson(res, result.status, { error: result.error, seq: d.seq });
-    return sendJson(res, 200, viewFor(sess.tableId, sess.pid));
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
   if (pathname === '/api/reset' && method === 'POST') {
@@ -601,14 +671,37 @@ async function route(req, res, pathname, query) {
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    if (d.state.hostPid !== sess.pid) return sendJson(res, 403, { error: 'Only the host can reopen the table.' });
+    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can reopen the table.' });
     if (d.state.phase !== 'finished') return sendJson(res, 409, { error: 'The race is still running.' });
-    append(sess.tableId, { type: 'ROUND_RESET', payload: {} }, sess.pid);
+    append(sess.tableId, { type: 'ROUND_RESET', payload: {} }, sess.sid);
     broadcast(sess.tableId);
-    return sendJson(res, 200, viewFor(sess.tableId, sess.pid));
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
   /* ---------------- admin ---------------- */
+
+  if (pathname === '/api/admin/status' && method === 'GET') {
+    return sendJson(res, 200, {
+      configured: auth.isConfigured(PASSWORD_FILE),
+      loggedIn: !!adminSession(req),
+      minLength: auth.MIN_LENGTH
+    });
+  }
+
+  if (pathname === '/api/admin/setup' && method === 'POST') {
+    if (auth.isConfigured(PASSWORD_FILE)) {
+      return sendJson(res, 409, { error: 'An admin password is already set.' });
+    }
+    const body = await readBody(req);
+    const password = String(body.password || '');
+    try {
+      auth.setPassword(PASSWORD_FILE, password);
+    } catch (err) {
+      return sendJson(res, err.status || 400, { error: err.message });
+    }
+    setCookie(res, 'camelup_v2_admin', sign({ admin: true, pwf: passwordFingerprint(), iat: Date.now() }), { maxAge: 12 * 3600, secure: isSecure(req) });
+    return sendJson(res, 200, { ok: true, created: true });
+  }
 
   if (pathname === '/api/admin/login' && method === 'POST') {
     const ip = clientIp(req);
@@ -617,16 +710,31 @@ async function route(req, res, pathname, query) {
     if (rec && rec.resetAt > now && rec.count >= 8) {
       return sendJson(res, 429, { error: 'Too many attempts. Try again in a few minutes.' });
     }
+    if (!auth.isConfigured(PASSWORD_FILE)) {
+      return sendJson(res, 409, { error: 'Set the admin password first.' });
+    }
     const body = await readBody(req);
-    const pin = String(body.pin || '').trim();
-    let expected = '';
-    try { expected = fs.readFileSync(PIN_FILE, 'utf8').trim(); } catch { /* no pin file */ }
-    if (!expected || !safeEqual(pin, expected)) {
+    const password = String(body.password || '');
+    if (!auth.checkPassword(PASSWORD_FILE, password)) {
       loginAttempts.set(ip, { count: (rec && rec.resetAt > now ? rec.count : 0) + 1, resetAt: now + 10 * 60 * 1000 });
-      return sendJson(res, 403, { error: 'Wrong PIN.' });
+      return sendJson(res, 403, { error: 'Wrong password.' });
     }
     loginAttempts.delete(ip);
-    setCookie(res, 'camelup_v2_admin', sign({ admin: true, iat: Date.now() }), { maxAge: 12 * 3600, secure: isSecure(req) });
+    setCookie(res, 'camelup_v2_admin', sign({ admin: true, pwf: passwordFingerprint(), iat: Date.now() }), { maxAge: 12 * 3600, secure: isSecure(req) });
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/admin/change-password' && method === 'POST') {
+    if (!adminSession(req)) return sendJson(res, 401, { error: 'Admin login required.' });
+    const body = await readBody(req);
+    if (!auth.checkPassword(PASSWORD_FILE, String(body.current || ''))) {
+      return sendJson(res, 403, { error: 'Current password is wrong.' });
+    }
+    try {
+      auth.setPassword(PASSWORD_FILE, String(body.password || ''));
+    } catch (err) {
+      return sendJson(res, err.status || 400, { error: err.message });
+    }
     return sendJson(res, 200, { ok: true });
   }
 

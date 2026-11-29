@@ -148,47 +148,67 @@
         <div class="flex items-center gap-3">
           <span class="text-2xl">🛡️</span>
           <div>
-            <h2 class="font-display text-lg sm:text-xl font-bold text-amber-200">Host Admin Console</h2>
-            <p class="text-xs text-amber-200/60">Issue invite links &amp; watch the tables</p>
+            <h2 class="font-display text-lg sm:text-xl font-bold text-amber-200">Host admin</h2>
+            <p class="text-xs text-amber-200/60">Create invite links — each link is its own table</p>
           </div>
         </div>
         <button id="close-admin-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">✕ Close</button>
       </div>
 
-      <div id="admin-pin-view" class="p-8 flex flex-col items-center justify-center text-center">
-        <div class="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-3xl mb-4">🔑</div>
-        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Admin authentication</h3>
-        <p class="text-xs text-amber-200/65 mb-5 max-w-sm">Enter the server host PIN. It lives on the server (not in this page), and is required to mint invite links.</p>
-        <div class="flex gap-2 w-full max-w-xs">
-          <input id="admin-pin-input" type="password" placeholder="Enter PIN" maxlength="24" autocomplete="off"
-            class="flex-1 px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-center font-mono tracking-widest text-amber-100 focus:outline-none focus:border-amber-400" />
-          <button id="admin-pin-submit" type="button" class="game-btn px-5 py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">Login</button>
+      <!-- FIRST RUN: set the password once -->
+      <div id="admin-setup-view" class="hidden p-8 flex-col items-center justify-center text-center">
+        <div class="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-3xl mb-4">🔐</div>
+        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Set the admin password</h3>
+        <p class="text-xs text-amber-200/65 mb-5 max-w-md">This is the only thing to set up. It is stored on the server as a salted <strong>scrypt</strong> hash — never in this page, never in the event logs. Long passphrases are welcome (8–200 characters).</p>
+        <div class="w-full max-w-sm space-y-2">
+          <input id="admin-setup-password" type="password" autocomplete="new-password" placeholder="New admin password"
+            class="w-full px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-amber-100 focus:outline-none focus:border-amber-400" />
+          <input id="admin-setup-confirm" type="password" autocomplete="new-password" placeholder="Repeat it"
+            class="w-full px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-amber-100 focus:outline-none focus:border-amber-400" />
+          <button id="admin-setup-btn" type="button" class="game-btn w-full py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">Save password</button>
         </div>
-        <p id="admin-pin-error" class="text-xs text-rose-400 mt-2 hidden">Wrong PIN.</p>
+        <p id="admin-setup-error" class="text-xs text-rose-400 mt-2 hidden"></p>
       </div>
 
+      <!-- LOGIN -->
+      <div id="admin-pin-view" class="hidden p-8 flex-col items-center justify-center text-center">
+        <div class="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-3xl mb-4">🔑</div>
+        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Admin login</h3>
+        <p class="text-xs text-amber-200/65 mb-5 max-w-sm">Enter the admin password you set. It is verified on the server against its scrypt hash.</p>
+        <div class="flex gap-2 w-full max-w-sm">
+          <input id="admin-password-input" type="password" autocomplete="current-password" placeholder="Admin password"
+            class="flex-1 px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-amber-100 focus:outline-none focus:border-amber-400" />
+          <button id="admin-pin-submit" type="button" class="game-btn px-5 py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">Login</button>
+        </div>
+        <p id="admin-pin-error" class="text-xs text-rose-400 mt-2 hidden">Wrong password.</p>
+      </div>
+
+      <!-- DASHBOARD -->
       <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
         <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
-          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🎟️</span> New invite link</h3>
+          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🎟️</span> Create an invite link</h3>
           <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Label</label>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Label (who it is for)</label>
               <input id="admin-invite-label" type="text" placeholder="e.g. Friday night" maxlength="40"
                 class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
             </div>
             <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Max seats</label>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Seats</label>
               <select id="admin-invite-seats" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
-                <option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="8">8</option>
+                <option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
               </select>
             </div>
             <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Expires</label>
+              <label class="block text-[11px] text-amber-200/70 mb-1">Link lasts for</label>
               <select id="admin-invite-ttl" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
+                <option value="1">1 hour</option>
+                <option value="6">6 hours</option>
                 <option value="12">12 hours</option>
                 <option value="24" selected>24 hours</option>
+                <option value="72">3 days</option>
                 <option value="168">7 days</option>
-                <option value="0">Never</option>
+                <option value="0">Never expires</option>
               </select>
             </div>
             <div class="flex items-end">
@@ -196,7 +216,7 @@
             </div>
           </div>
           <div id="new-invite-box" class="hidden mt-3 rounded-xl bg-emerald-500/10 border border-emerald-400/30 p-3">
-            <div class="text-[11px] uppercase tracking-wider text-emerald-300 mb-1">Share this link</div>
+            <div class="text-[11px] uppercase tracking-wider text-emerald-300 mb-1">Send this link</div>
             <div class="flex gap-2">
               <input id="new-invite-url" type="text" readonly class="flex-1 px-3 py-2 rounded-lg bg-stone-950 border border-emerald-500/30 text-[11px] font-mono text-emerald-100" />
               <button id="copy-new-invite" type="button" class="px-3 py-2 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-100 text-xs font-semibold">Copy</button>
@@ -206,26 +226,36 @@
 
         <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/20">
           <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2">
-            <span>📋</span> Invites <span id="invite-count-badge" class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-200">0</span>
+            <span>🔗</span> Links <span id="invite-count-badge" class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-200">0</span>
           </h3>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs">
               <thead><tr class="border-b border-amber-500/20 text-amber-300/80 uppercase tracking-wider">
-                <th class="py-2 pr-3">Code</th><th class="py-2 pr-3">Label</th><th class="py-2 pr-3">Table</th><th class="py-2 text-right">Actions</th>
+                <th class="py-2 pr-3">Label</th><th class="py-2 pr-3">Code</th><th class="py-2 pr-3">Expires</th><th class="py-2 pr-3">Table</th><th class="py-2 text-right">Actions</th>
               </tr></thead>
               <tbody id="admin-invites-tbody" class="divide-y divide-amber-500/10"></tbody>
             </table>
           </div>
-          <div id="admin-invites-empty" class="text-center py-6 text-xs text-amber-200/50 hidden">No invites yet.</div>
+          <div id="admin-invites-empty" class="text-center py-6 text-xs text-amber-200/50 hidden">No links yet — create one above.</div>
         </div>
 
         <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How it works</h4>
+          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How the links work</h4>
           <ul class="text-[11px] text-amber-200/70 space-y-1 list-disc list-inside">
-            <li>The first person to open an invite link becomes the host and sets seats + computer players.</li>
-            <li>Everyone else opens the same link, picks a free seat and a name.</li>
-            <li>The server owns the dice, the rules and the event log; the browser only sends actions.</li>
+            <li>Every link opens its <strong>own table</strong> — different links can run games at the same time with different groups.</li>
+            <li>The first person to open a link is that table's host and sets seats + computer players.</li>
+            <li>Anyone with the link can add more than one seat on the same screen: local players and remote players can share a table.</li>
+            <li>A link stops accepting new seats when it expires; a game already in progress keeps going.</li>
           </ul>
+        </div>
+
+        <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
+          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">Admin password</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input id="admin-current-password" type="password" autocomplete="current-password" placeholder="Current password" class="px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
+            <input id="admin-new-password" type="password" autocomplete="new-password" placeholder="New password" class="px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
+            <button id="admin-change-password-btn" type="button" class="py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Change password</button>
+          </div>
         </div>
       </div>
     </div>
