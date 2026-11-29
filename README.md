@@ -29,6 +29,13 @@ deploy/                  systemd unit + nginx prefix + install script
   `state.json` together with the **byte offset** it has consumed, so a restart reads only the
   tail past that offset. `data/index/tables.json` and `data/index/invites.json` answer
   "which table does this link point at" and "what is live" without touching old games.
+- **Stateless by construction.** The process holds nothing: every request reads
+  `state.json` (the projection at event X) plus the bytes appended after its recorded
+  offset, so any request on any worker can answer. Appends serialise on a `mkdir` lock and
+  the sequence number is allocated from the freshly read log, which makes multiple
+  processes on the same data directory safe (verified: two servers, 6 simultaneous
+  actions → exactly one accepted, contiguous seq, intact hash chain). Bots move on the next
+  request after their turn begins (≈0.9 s), not on a timer.
 - **Determinism.** Dice results, camel choice for the grey die and every payout live inside
   the events, so replaying a log reproduces the state exactly (asserted by the tests).
 - **Identity.** The player session is an HMAC-signed `HttpOnly` cookie

@@ -1303,10 +1303,10 @@
           setConn('Polling', false);
         }
         if (State.pollTimer) clearInterval(State.pollTimer);
+        // Polling is also the tick that lets bots move: no server-side timers.
         State.pollTimer = setInterval(async () => {
-          if (State.es && State.es.readyState === 1) return;
           try { render(await api('api/state')); } catch { /* stay quiet */ }
-        }, 8000);
+        }, 1500);
       }
 
       async function refresh() {

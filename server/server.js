@@ -51,7 +51,6 @@ const store = new Store(DATA_DIR);
 store.init();
 
 const sseClients = new Map();     // tableId -> Set<{res, pid}>
-const aiTimers = new Map();       // tableId -> timeout
 const loginAttempts = new Map();  // ip -> {count, resetAt}
 
 /* ------------------------------------------------------------------ */
@@ -269,7 +268,10 @@ setInterval(() => {
       try { client.res.write(': ping\n\n'); } catch { set.delete(client); }
     }
   }
-}, 25000).unref();
+  for (const tableId of sseClients.keys()) {
+    try { advanceBots(tableId); } catch (err) { console.error('bot tick failed', tableId, err.message); }
+  }
+}, 2000).unref();
 
 /* ------------------------------------------------------------------ */
 /* game flow                                                           */
@@ -369,43 +371,31 @@ function postProcess(tableId) {
     broadcast(tableId);
   }
 
-  scheduleAI(tableId);
+  // Bots are advanced lazily by the next request (see advanceBots); no timers.
 }
 
-function clearAI(tableId) {
-  const t = aiTimers.get(tableId);
-  if (t) { clearTimeout(t); aiTimers.delete(tableId); }
-}
+/* One bot action if it is a computer player's turn and the last event is old
+ * enough. Called on state reads and on the SSE heartbeat, so any request can
+ * move the game forward — nothing has to stay resident in this process. */
+const BOT_DELAY_MS = 900;
 
-function scheduleAI(tableId) {
-  clearAI(tableId);
+function advanceBots(tableId) {
   const d = store.load(tableId);
-  if (!d) return;
+  if (!d) return false;
   const st = d.state;
-  if (st.phase !== 'playing' || st.gameOver) return;
-  const player = st.players[st.currentPlayerIdx];
-  if (!player || !player.isAI) return;
-  const turnSeq = d.seq;
+  if (st.phase !== 'playing' || st.gameOver) return false;
+  const cur = currentPlayer(st);
+  if (!cur || !cur.isAI) return false;
+  if (Date.now() - (d.lastTs || 0) < BOT_DELAY_MS) return false;
 
-  const timer = setTimeout(() => {
-    aiTimers.delete(tableId);
-    const cur = store.load(tableId);
-    if (!cur || cur.seq !== turnSeq) return;
-    const s = cur.state;
-    if (s.phase !== 'playing' || s.gameOver) return;
-    const ai = s.players[s.currentPlayerIdx];
-    if (!ai || !ai.isAI) return;
-
-    let action = rules.aiAction(s, Math.random);
-    if (!rules.validateAction(s, action, ai.id).ok) action = { type: 'SHAKE' };
-    const ev = rules.actionToEvent(s, action, ai.id, Math.random);
-    if (!ev) return;
-    append(tableId, ev, ai.id);
-    broadcast(tableId);
-    postProcess(tableId);
-  }, 1200);
-  timer.unref();
-  aiTimers.set(tableId, timer);
+  let action = rules.aiAction(st, Math.random);
+  if (!rules.validateAction(st, action, cur.id).ok) action = { type: 'SHAKE' };
+  const ev = rules.actionToEvent(st, action, cur.id, Math.random);
+  if (!ev) return false;
+  append(tableId, ev, cur.id);
+  postProcess(tableId);
+  broadcast(tableId);
+  return true;
 }
 
 function doAction(tableId, pid, action) {
@@ -598,6 +588,7 @@ async function route(req, res, pathname, query) {
   if (pathname === '/api/state' && method === 'GET') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    advanceBots(sess.tableId);
     const view = viewFor(sess.tableId, sess.sid);
     if (!view) return sendJson(res, 404, { error: 'Table not found.' });
     return sendJson(res, 200, view);
@@ -820,15 +811,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`${nowIso()} camelup-v2 listening on 127.0.0.1:${PORT} data=${DATA_DIR} base=${BASE_PATH}`);
-  // Resume bots for tables that were mid-game when the process restarted.
-  for (const tableId of Object.keys(store.tables())) {
-    try {
-      const st = store.state(tableId);
-      if (st && st.phase === 'playing' && !st.gameOver) scheduleAI(tableId);
-    } catch (err) {
-      console.error(`${nowIso()} resume failed for ${tableId}: ${err.message}`);
-    }
-  }
+  // Nothing to resume: state lives in the log, bots advance on the next request.
 });
 
 function shutdown(sig) {
