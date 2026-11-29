@@ -1,2 +1,7 @@
 .DS_Store
+Thumbs.db
+*.swp
 *.log
+.idea/
+.vscode/
+node_modules/
