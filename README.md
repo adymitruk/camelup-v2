@@ -25,7 +25,6 @@ server/server.js    Node stdlib HTTP API, signed cookies, long polling, lazy bot
 public/index.html   the client (built from client-template.html + client-controller.js)
 public/solo.html    the original single-file game (no server)
 scripts/build-client.py   regenerates public/index.html
-deploy/             run.sh (start/stop/status), nginx prefix installer
 ```
 
 - **The log is the truth.** `data/tables/HOUSE/events/000001-TABLE_OPENED-<hash>.json` …
@@ -72,13 +71,23 @@ deploy/             run.sh (start/stop/status), nginx prefix installer
 ## Run and test
 
 ```bash
-deploy/run.sh start|stop|restart|status   # 127.0.0.1:8120, logs in ~/services/camelup-v2/logs
 node server/test.js                       # rules, full race, replay equality, store
 python3 scripts/build-client.py           # after editing the client controller
 ```
 
 ## Deployment
 
-There is deliberately **no systemd unit**. nginx proxies `/camelup-v2/` to
-`127.0.0.1:8120`; one `sudo bash deploy/install-nginx.sh` installs that block (it backs up the
-vhost, runs `nginx -t`, reloads and checks health). See `DEPLOY-LIVE.md`.
+This repo is **source only**. The app that runs is a plain copy of it under
+`/var/www/apps.dymitruk.com/{prod,staging}/camelup-v2/`, and nginx proxies
+`/camelup-v2/` → `127.0.0.1:8120` (prod) plus `/staging/camelup-v2/` → `127.0.0.1:8121`.
+
+Everything operational lives outside the repo, in `~/deploy/camelup-v2/`:
+
+```bash
+camelup-v2-deploy staging|prod|both   # build + test, sync copy, restart, verify
+camelup-v2-verify [prod|staging]      # read-only checks
+camelup-v2 prod|staging start|stop|restart|status
+```
+
+Runbook, data layout and known limits: `~/.hermes/notes/camelup-v2.md`.
+There is deliberately **no systemd unit** and no deploy script in this tree.
