@@ -1,78 +1,58 @@
-# Camel Up v2 — live multiplayer table
+# Camel Up v2 — live table
 
-**Play:** https://apps.dymitruk.com/camelup-v2/ (invite link required)
-**Solo (single player, no server):** https://apps.dymitruk.com/camelup-v2/solo.html
+**Play / host:** https://apps.dymitruk.com/camelup-v2/ — one URL for everything.
 
-A server-authoritative Camel Up for 2–8 players. The host signs in with the admin PIN,
-mints an invite link and sends it to friends; the first person to open the link sets the
-table size and how many seats are computers, everyone else opens the same link, picks a
-free seat and a name, and the race runs in real time in a 3D desert arena.
+Open the page. If no game exists, the host signs in with the admin password and creates one.
+In the lobby the host adds **human seats** (friends claim them by opening the same URL) and
+**robots**, 2–5 seats total, then starts the race. The page URL is the only link to share.
 
 ## Architecture
 
 ```
-public/index.html        the client (built from client-template.html + client-controller.js
-                         + the Three.js scene lifted from the solo app)
-public/solo.html         the original single-file browser game, kept for practice
-server/server.js         Node stdlib HTTP server: session cookies, JSON API, SSE
-server/rules.js          pure rules engine: Command -> validate -> Event -> apply -> State
-server/store.js          file event store + snapshots + indexes
-server/test.js           rules, replay and store tests (no dependencies)
-scripts/build-client.py  regenerates public/index.html
-deploy/                  systemd unit + nginx prefix + install script
+server/rules.js     pure rules engine: command → validate → event → apply → state
+server/store.js     event store: one JSON file per event, snapshot + write-through cache
+server/auth.js      admin password (scrypt + per-password salt)
+server/server.js    Node stdlib HTTP API, signed cookies, long polling, lazy bots
+public/index.html   the client (built from client-template.html + client-controller.js)
+public/solo.html    the original single-file game (no server)
+scripts/build-client.py   regenerates public/index.html
+deploy/             run.sh (start/stop/status), nginx prefix installer
 ```
 
-- **Event sourcing, one file per event.** Every table owns `data/tables/<tableId>/events/`
-  with `000001-GAME_STARTED-<hash>.json`, `000002-…`: append-only, hash-chained (sha256 over
-  `prev_hash` + the event), and the sequence number in the filename *is* the index — there
-  are no byte offsets anywhere. State is a fold of those files; the browser never decides an
-  outcome.
-- **Fast projections, no scans.** After every append the projection is written to
-  `state.json` (seq X + state), so a read lists `events/`, skips every file `<= X` by its
-  sequence prefix, and applies only the newer ones. `data/index/tables.json` and
-  `data/index/invites.json` answer "which table does this link point at" and "what is live"
-  without touching old games.
-- **Stateless by construction.** The process holds nothing: every request reads
-  `state.json` (the projection at event X) plus the bytes appended after its recorded
-  offset, so any request on any worker can answer. Appends serialise on a `mkdir` lock and
-  the sequence number is allocated from the freshly read log, which makes multiple
-  processes on the same data directory safe (verified: two servers, 6 simultaneous
-  actions → exactly one accepted, contiguous seq, intact hash chain). Bots move on the next
-  request after their turn begins (≈0.9 s), not on a timer.
-- **Determinism.** Dice results, camel choice for the grey die and every payout live inside
-  the events, so replaying a log reproduces the state exactly (asserted by the tests).
-- **Identity.** The player session is an HMAC-signed `HttpOnly` cookie
-  (`pid`, `tableId`); the admin session is a separate signed cookie after a server-side PIN
-  check. Actions are only accepted from the player whose turn it is.
-- **Invites.** `CML-XXXX-XXXX` codes are server-side records with a seat cap, expiry and a
-  revoke flag; the link is `…/camelup-v2/?t=CODE`. Tokens are never checked in the browser.
-- **Live updates.** Long polling: `GET /api/poll?since=<seq>` is held until the table's seq
-  moves (or 25 s) and returns the projection. The client runs one poll at a time, so no
-  socket or server-side subscription state is needed.
-- **Bots.** Server-side heuristics act for computer seats about 1.2 s after their turn starts,
-  and are re-scheduled on boot if the process restarts mid-game.
+- **The log is the truth.** `data/tables/HOUSE/events/000001-TABLE_OPENED-<hash>.json` …
+  one file per event, append-only, hash-chained (`sha256(prev_hash + canonical(event))`).
+  The sequence number in the filename is the index; a read applies every file above the
+  snapshot's seq. No offsets.
+- **Projection + cache.** `state.json` holds `{seq, hash, lastTs, state}`. On a read the
+  process lists the event directory, applies anything newer, and keeps the result in memory.
+  The cache is **write-through**: it is only updated after the event file and the snapshot
+  are on disk. A second process sharing the directory is detected by the same directory
+  listing, so it picks up events it did not write.
+- **Determinism.** Dice values, grey-die camel choice and every payout are carried inside the
+  events, so replaying a log reproduces the state exactly.
+- **Identity.** One browser = one seat. The player cookie is an HMAC-signed
+  `{sid, tableId}`; `/api/join` claims an open seat for that `sid`. The admin cookie is
+  separate. Revoking a seat adds the `sid` to `revokedSids`, frees the seat, and that browser
+  is refused from then on (its cookie is deliberately kept so it cannot rotate to a new sid).
+- **Realtime.** Long polling: `GET /api/poll?since=<seq>` is held until the table's seq moves
+  (or 25 s). The client runs one poll at a time; no sockets, no subscription state.
+- **Bots.** After a robot's turn begins, the next request older than ~0.9 s performs exactly
+  one bot action — no timers, so a restart loses nothing.
+- **Admin.** First visit sets the password once (8–200 chars, stored as
+  `scrypt$N$r$p$salt$hash`). The admin cookie carries a fingerprint of that file, so changing
+  or deleting the password signs out every admin session. Admin can create/delete a game,
+  add/remove seats, start, open a new round, and revoke players.
 
-## Running it locally
+## Run and test
 
 ```bash
-node server/server.js            # 127.0.0.1:8120, data under ~/services/camelup-v2/data
-node server/test.js              # rules + store tests
-python3 scripts/build-client.py  # rebuild public/index.html after editing the controller
+deploy/run.sh start|stop|restart|status   # 127.0.0.1:8120, logs in ~/services/camelup-v2/logs
+node server/test.js                       # rules, full race, replay equality, store
+python3 scripts/build-client.py           # after editing the client controller
 ```
 
-Environment: `CAMELUP_V2_PORT`, `CAMELUP_V2_DATA`, `CAMELUP_V2_PUBLIC`,
-`CAMELUP_V2_BASE` (URL prefix), `CAMELUP_V2_PUBLIC_BASE` (absolute URL used in invite links),
-`CAMELUP_V2_PIN_FILE`, `CAMELUP_V2_SECRET_FILE`.
+## Deployment
 
-## Operations
-
-There is deliberately **no systemd unit** — it is a plain web app backed by one Node process:
-
-```bash
-deploy/run.sh start|stop|restart|status
-```
-
-nginx proxies `/camelup-v2/` to `127.0.0.1:8120` (one sudo install, see `DEPLOY-LIVE.md`).
-The very first visit to **Admin** asks you to set the admin password once; it is stored as a
-salted scrypt hash at `~/.hermes/credentials/camelup-v2-admin-password` (mode 600) and every
-admin session is tied to its fingerprint, so changing it signs out old sessions.
+There is deliberately **no systemd unit**. nginx proxies `/camelup-v2/` to
+`127.0.0.1:8120`; one `sudo bash deploy/install-nginx.sh` installs that block (it backs up the
+vhost, runs `nginx -t`, reloads and checks health). See `DEPLOY-LIVE.md`.

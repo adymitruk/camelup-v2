@@ -4,7 +4,6 @@
  *   data/tables/<tableId>/events/000001-GAME_STARTED-<hash>.json   one file per event
  *   data/tables/<tableId>/state.json                               {seq, hash, lastTs, state}
  *   data/index/tables.json                                         tableId -> summary
- *   data/index/invites.json                                        invite code -> record
  *
  * No offsets: the sequence number in the filename IS the index. A read takes
  * state.json (the projection at event X) and applies every event file whose
@@ -84,83 +83,18 @@ class Store {
     this.root = root;
     this.tablesDir = path.join(root, 'tables');
     this.indexDir = path.join(root, 'index');
-    this.invitesFile = path.join(this.indexDir, 'invites.json');
     this.tablesFile = path.join(this.indexDir, 'tables.json');
-    this.invitesLock = path.join(this.indexDir, '.invites.lock');
     this.tablesLock = path.join(this.indexDir, '.tables.lock');
+    // Write-through cache: only updated after the event file + snapshot are on disk.
+    this.cache = new Map();
   }
 
   init() {
     fs.mkdirSync(this.tablesDir, { recursive: true });
     fs.mkdirSync(this.indexDir, { recursive: true });
-    withLock(this.invitesLock, () => {
-      if (!fs.existsSync(this.invitesFile)) atomicJson(this.invitesFile, {});
-    });
     withLock(this.tablesLock, () => {
       if (!fs.existsSync(this.tablesFile)) atomicJson(this.tablesFile, {});
     });
-  }
-
-  /* ---------------- invites ---------------- */
-
-  invites() {
-    try { return JSON.parse(fs.readFileSync(this.invitesFile, 'utf8')); } catch { return {}; }
-  }
-
-  invite(code) {
-    const c = String(code || '').toUpperCase();
-    return this.invites()[c] || null;
-  }
-
-  issueInvite({ label, maxSeats = rules.SEAT_COUNT_MAX, ttlHours = 0 }) {
-    return withLock(this.invitesLock, () => {
-      const invites = this.invites();
-      let code;
-      do {
-        const part = () => Array.from({ length: 4 },
-          () => CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)]).join('');
-        code = `CML-${part()}-${part()}`;
-      } while (invites[code]);
-      const now = Date.now();
-      invites[code] = {
-        code,
-        label: String(label || 'Table').slice(0, 40),
-        maxSeats: Math.max(rules.SEAT_COUNT_MIN, Math.min(rules.SEAT_COUNT_MAX, Number(maxSeats) || 6)),
-        createdAt: now,
-        expiresAt: ttlHours > 0 ? now + ttlHours * 3600 * 1000 : 0,
-        revoked: false,
-        tableId: null
-      };
-      atomicJson(this.invitesFile, invites);
-      return invites[code];
-    });
-  }
-
-  updateInvite(code, patch) {
-    return withLock(this.invitesLock, () => {
-      const invites = this.invites();
-      const c = String(code).toUpperCase();
-      if (!invites[c]) return null;
-      Object.assign(invites[c], patch);
-      atomicJson(this.invitesFile, invites);
-      return invites[c];
-    });
-  }
-
-  revokeInvite(code) {
-    return this.updateInvite(code, { revoked: true });
-  }
-
-  inviteUsable(code) {
-    const inv = this.invite(code);
-    if (!inv) return { ok: false, error: 'Unknown invite link.' };
-    if (inv.revoked) return { ok: false, error: 'This invite link has been revoked.' };
-    if (inv.expiresAt && Date.now() > inv.expiresAt) return { ok: false, error: 'This invite link has expired.' };
-    return { ok: true, invite: inv };
-  }
-
-  invitesList() {
-    return Object.values(this.invites()).sort((a, b) => b.createdAt - a.createdAt);
   }
 
   /* ---------------- table index ---------------- */
@@ -188,11 +122,6 @@ class Store {
     });
   }
 
-  tableForInvite(code) {
-    const inv = this.invite(code);
-    return inv && inv.tableId ? inv.tableId : null;
-  }
-
   tableDir(tableId) {
     return path.join(this.tablesDir, tableId);
   }
@@ -205,16 +134,25 @@ class Store {
     return `T-${Date.now().toString(36).toUpperCase().slice(-4)}${crypto.randomInt(100, 999)}`;
   }
 
-  createTable(invite) {
-    const tableId = this.newTableId();
+  createHouse(tableId) {
     fs.mkdirSync(this.eventsDir(tableId), { recursive: true });
     this.append(tableId, {
       type: 'TABLE_OPENED',
-      payload: { tableId, inviteCode: invite.code, seatCount: 0 },
+      payload: { tableId, inviteCode: null, seatCount: 0 },
       actor: 'system'
     });
-    this.updateInvite(invite.code, { tableId });
     return tableId;
+  }
+
+  removeTable(tableId) {
+    this.cache.delete(tableId);
+    const dir = this.tableDir(tableId);
+    if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
+    withLock(this.tablesLock, () => {
+      const tables = this.tables();
+      delete tables[tableId];
+      atomicJson(this.tablesFile, tables);
+    });
   }
 
   /* ---------------- projection ---------------- */
@@ -236,40 +174,41 @@ class Store {
   load(tableId) {
     const dir = this.tableDir(tableId);
     if (!fs.existsSync(dir)) return null;
-    const stateFile = path.join(dir, 'state.json');
 
-    let state = rules.createState();
-    let seq = 0;
-    let hash = '0'.repeat(64);
-    let lastTs = 0;
-
-    if (fs.existsSync(stateFile)) {
-      try {
-        const snap = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-        if (snap && snap.state) {
-          state = snap.state;
-          seq = snap.seq || 0;
-          hash = snap.hash || hash;
-          lastTs = snap.lastTs || 0;
+    let entry = this.cache.get(tableId);
+    if (!entry) {
+      entry = { state: rules.createState(), seq: 0, hash: '0'.repeat(64), lastTs: 0, events: [] };
+      const stateFile = path.join(dir, 'state.json');
+      if (fs.existsSync(stateFile)) {
+        try {
+          const snap = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+          if (snap && snap.state) {
+            entry.state = snap.state;
+            entry.seq = snap.seq || 0;
+            entry.hash = snap.hash || entry.hash;
+            entry.lastTs = snap.lastTs || 0;
+          }
+        } catch {
+          entry = { state: rules.createState(), seq: 0, hash: '0'.repeat(64), lastTs: 0, events: [] };
         }
-      } catch {
-        state = rules.createState();
-        seq = 0; hash = '0'.repeat(64); lastTs = 0;
       }
+      this.cache.set(tableId, entry);
     }
 
-    for (const file of this.eventFiles(tableId, seq)) {
+    // The directory listing is the index: apply anything with a higher seq.
+    for (const file of this.eventFiles(tableId, entry.seq)) {
       let rec;
       try { rec = JSON.parse(fs.readFileSync(path.join(this.eventsDir(tableId), file.name), 'utf8')); }
       catch { continue; }
-      if (!rec || !rec.event || rec.seq <= seq) continue;
-      state = rules.apply(state, { type: rec.event.type, payload: rec.event.payload });
-      seq = rec.seq;
-      hash = rec.hash;
-      lastTs = rec.ts;
+      if (!rec || !rec.event || rec.seq <= entry.seq) continue;
+      entry.state = rules.apply(entry.state, { type: rec.event.type, payload: rec.event.payload });
+      entry.seq = rec.seq;
+      entry.hash = rec.hash;
+      entry.lastTs = rec.ts;
+      entry.events.push(rec);
     }
 
-    return { state, seq, hash, lastTs };
+    return { state: entry.state, seq: entry.seq, hash: entry.hash, lastTs: entry.lastTs };
   }
 
   state(tableId) {
@@ -318,12 +257,26 @@ class Store {
       const tmp = `${file}.tmp-${process.pid}`;
       fs.writeFileSync(tmp, JSON.stringify(record));
       fs.renameSync(tmp, file);
+      // Make sure the event is really on disk before anything observes it.
+      const dfd = fs.openSync(events, 'r');
+      try { fs.fsyncSync(dfd); } catch { /* directory fsync is best effort */ }
+      fs.closeSync(dfd);
 
       const nextState = rules.apply(d.state, { type, payload });
       atomicJson(path.join(dir, 'state.json'), {
         tableId, seq, hash, lastTs: ts, updatedAt: ts, state: nextState
       });
       this.saveTableSummary(tableId, nextState, seq);
+
+      // Written and snapshotted: now the cache may move forward.
+      const entry = this.cache.get(tableId) || { state: nextState, seq: 0, hash: prevHash, lastTs: 0, events: [] };
+      entry.state = nextState;
+      entry.seq = seq;
+      entry.hash = hash;
+      entry.lastTs = ts;
+      entry.events.push(record);
+      this.cache.set(tableId, entry);
+
       return record;
     });
   }

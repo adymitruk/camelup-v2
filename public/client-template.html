@@ -73,8 +73,13 @@
       <!-- JOIN -->
       <div id="gate-join-view">
         <div id="invite-banner" class="hidden mb-4 rounded-xl bg-amber-500/10 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-200/80 flex items-center justify-between gap-2">
-          <span>Table <strong id="invite-label" class="text-amber-200">—</strong></span>
-          <span class="font-mono text-amber-300/80" id="invite-code">—</span>
+          <span>Table</span>
+          <span id="invite-label" class="text-amber-200">—</span>
+        </div>
+
+        <div id="no-game-box" class="hidden mb-4 rounded-xl bg-black/35 border border-amber-500/20 p-4 text-center">
+          <p class="text-sm font-semibold text-amber-100 mb-1">No game set up yet</p>
+          <p class="text-[11px] text-amber-200/60">The host opens the admin panel and creates the table here.</p>
         </div>
 
         <label for="player-name-input" class="block text-xs font-semibold uppercase tracking-wider text-amber-300 mb-2">Your name</label>
@@ -91,14 +96,6 @@
           <span>🐪</span> Take a seat
         </button>
         <p id="join-error" class="text-xs text-rose-400 mt-2 hidden"></p>
-
-        <div id="paste-invite-wrap" class="mt-4 pt-3 border-t border-amber-500/15 hidden">
-          <label for="paste-invite" class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Have an invite link?</label>
-          <div class="flex gap-2">
-            <input id="paste-invite" type="text" placeholder="Paste the link your host sent" class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
-            <button id="paste-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Open</button>
-          </div>
-        </div>
       </div>
 
       <!-- LOBBY -->
@@ -125,7 +122,7 @@
         </div>
 
         <div class="pt-3 border-t border-amber-500/15">
-          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Invite friends</label>
+          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Share this page</label>
           <div class="flex gap-2">
             <input id="lobby-invite-link" type="text" readonly class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-[11px] font-mono text-amber-200/80" />
             <button id="copy-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Copy</button>
@@ -143,7 +140,7 @@
           <span class="text-2xl">🛡️</span>
           <div>
             <h2 class="font-display text-lg sm:text-xl font-bold text-amber-200">Host admin</h2>
-            <p class="text-xs text-amber-200/60">Create invite links — each link is its own table</p>
+            <p class="text-xs text-amber-200/60">Create the game here, then add players and robots</p>
           </div>
         </div>
         <button id="close-admin-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">✕ Close</button>
@@ -180,60 +177,34 @@
       <!-- DASHBOARD -->
       <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
         <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
-          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🎟️</span> Create an invite link</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Label (who it is for)</label>
-              <input id="admin-invite-label" type="text" placeholder="e.g. Friday night" maxlength="40"
-                class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
-            </div>
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Link lasts for</label>
-              <select id="admin-invite-ttl" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
-                <option value="1">1 hour</option>
-                <option value="6">6 hours</option>
-                <option value="12">12 hours</option>
-                <option value="24" selected>24 hours</option>
-                <option value="72">3 days</option>
-                <option value="168">7 days</option>
-                <option value="0">Never expires</option>
-              </select>
-            </div>
-            <div class="flex items-end">
-              <button id="issue-invite-btn" type="button" class="game-btn w-full py-2.5 px-4 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">+ Create link</button>
-            </div>
-          </div>
-          <div id="new-invite-box" class="hidden mt-3 rounded-xl bg-emerald-500/10 border border-emerald-400/30 p-3">
-            <div class="text-[11px] uppercase tracking-wider text-emerald-300 mb-1">Send this link</div>
-            <div class="flex gap-2">
-              <input id="new-invite-url" type="text" readonly class="flex-1 px-3 py-2 rounded-lg bg-stone-950 border border-emerald-500/30 text-[11px] font-mono text-emerald-100" />
-              <button id="copy-new-invite" type="button" class="px-3 py-2 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-100 text-xs font-semibold">Copy</button>
-            </div>
-          </div>
-        </div>
+          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🐪</span> Game</h3>
 
-        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/20">
-          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2">
-            <span>🔗</span> Links <span id="invite-count-badge" class="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-200">0</span>
-          </h3>
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead><tr class="border-b border-amber-500/20 text-amber-300/80 uppercase tracking-wider">
-                <th class="py-2 pr-3">Label</th><th class="py-2 pr-3">Code</th><th class="py-2 pr-3">Expires</th><th class="py-2 pr-3">Table</th><th class="py-2 text-right">Actions</th>
-              </tr></thead>
-              <tbody id="admin-invites-tbody" class="divide-y divide-amber-500/10"></tbody>
-            </table>
+          <div id="admin-game-none">
+            <p class="text-xs text-amber-200/70 mb-3">No table yet. Create one, then add human and robot seats in the lobby.</p>
+            <div class="flex gap-2">
+              <input id="admin-host-name" type="text" value="Host" maxlength="16"
+                class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
+              <button id="admin-create-game" type="button" class="game-btn px-4 py-2 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">Create game</button>
+            </div>
           </div>
-          <div id="admin-invites-empty" class="text-center py-6 text-xs text-amber-200/50 hidden">No links yet — create one above.</div>
+
+          <div id="admin-game-exists" class="hidden">
+            <p id="admin-game-summary" class="text-xs text-amber-100/85 mb-3"></p>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button id="admin-open-lobby" type="button" class="py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Manage seats</button>
+              <button id="admin-start-game" type="button" class="py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-semibold border border-emerald-400/30">Start race</button>
+              <button id="admin-reset-game" type="button" class="hidden py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 text-xs font-semibold border border-sky-400/30">New round</button>
+              <button id="admin-delete-game" type="button" class="py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-semibold border border-rose-400/30">Delete game</button>
+            </div>
+          </div>
         </div>
 
         <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How the links work</h4>
+          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How it works</h4>
           <ul class="text-[11px] text-amber-200/70 space-y-1 list-disc list-inside">
-            <li>Every link opens its <strong>own table</strong> — different links can run games at the same time with different groups.</li>
-            <li>The first person to open a link is that table's host and sets seats + computer players.</li>
-            <li>Anyone with the link can add more than one seat on the same screen: local players and remote players can share a table.</li>
-            <li>A link stops accepting new seats when it expires; a game already in progress keeps going.</li>
+            <li>Create the game here, add human seats and robots in the lobby, then start.</li>
+            <li>The address of this page is the link you share — no token, no separate URL.</li>
+            <li>Friends open it, type a name and take one of the open human seats.</li>
           </ul>
         </div>
 

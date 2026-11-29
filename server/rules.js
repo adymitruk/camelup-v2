@@ -54,6 +54,7 @@ function createState() {
     finalStandings: null,
     legResults: [],
     lastOutcomeLines: [],
+    revokedSids: [],
     logs: []
   };
 }
@@ -115,6 +116,9 @@ function log(state, text) {
 function apply(prevState, event) {
   const state = prevState ? clone(prevState) : createState();
   const p = event.payload || {};
+  // Snapshots written by older builds may predate these fields.
+  if (!Array.isArray(state.revokedSids)) state.revokedSids = [];
+  (state.seats || []).forEach((row) => { if (!row.kind) row.kind = 'human'; });
 
   switch (event.type) {
     case 'TABLE_OPENED': {
@@ -166,6 +170,19 @@ function apply(prevState, event) {
       log(state, p.kind === 'ai'
         ? `Computer player added to seat ${p.seat + 1}.`
         : `${p.name ? `${p.name} added to` : 'Open seat added at'} seat ${p.seat + 1}.`);
+      break;
+    }
+
+    case 'PLAYER_REVOKED': {
+      const row = state.seats.find((s) => s.sid === p.sid);
+      if (row) {
+        row.sid = null;
+        row.pid = null;
+        row.name = '';
+      }
+      if (!state.revokedSids.includes(p.sid)) state.revokedSids.push(p.sid);
+      recomputeSeats(state);
+      log(state, `Seat ${row ? row.seat + 1 : ''} access revoked by the host.`);
       break;
     }
 

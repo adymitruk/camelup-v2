@@ -142,9 +142,7 @@ function startState() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camelup-store-'));
   const store = new Store(dir);
   store.init();
-  const invite = store.issueInvite({ label: 'test', maxSeats: 4, ttlHours: 1 });
-  const tableId = store.createTable(invite);
-  assert(store.invite(invite.code).tableId === tableId, 'invite must point at its table');
+  const tableId = store.createHouse('T-TEST');
 
   store.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p1', sid: 's1', name: 'Ada', seat: 0 }, actor: 's1' });
   store.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p2', sid: 's2', name: 'Bob', seat: 1 }, actor: 's2' });

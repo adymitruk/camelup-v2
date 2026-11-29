@@ -96,8 +96,7 @@
       }
 
       function inviteLink() {
-        const base = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}`;
-        return `${base}?t=${encodeURIComponent(State.token || '')}`;
+        return `${location.origin}${location.pathname}`;
       }
 
       function myPlayer(st) {
@@ -120,27 +119,9 @@
         Scene3D.init();
         animate(0);
         bindUI();
-
-        const params = new URLSearchParams(location.search);
-        const urlToken = params.get('t');
-        if (urlToken) {
-          State.token = urlToken.trim().toUpperCase();
-          localStorage.setItem('camelup_v2_invite', State.token);
-          try { history.replaceState({}, '', location.pathname); } catch { /* ignore */ }
-        } else {
-          State.token = localStorage.getItem('camelup_v2_invite') || null;
-        }
         $('player-name-input').value = localStorage.getItem('camelup_v2_name') || 'Explorer';
-
-        // Resume an existing seat from the session cookie.
         try {
-          const view = await api('api/state');
-          // A different invite in the URL means "join this table instead".
-          if (urlToken && view.invite && view.invite.code !== State.token) {
-            showJoin();
-            return;
-          }
-          enterTable(view);
+          enterTable(await api('api/state'));
           return;
         } catch (err) {
           if (err.status !== 401) console.warn('state probe failed', err.message);
@@ -155,51 +136,34 @@
         $('game-hud').classList.add('hidden');
         $('game-hud').classList.remove('flex');
         Scene3D.orbit.autoRotate = true;
-        setConn(State.token ? 'Invite loaded' : 'No invite', !!State.token);
+        State.polling = false;
 
-        const wrap = $('paste-invite-wrap');
-        if (!State.token) {
-          wrap.classList.remove('hidden');
+        let house = { exists: false };
+        try { house = await api('api/house'); } catch { /* server down */ }
+        if (!house.exists) {
+          $('gate-subtitle').textContent = 'Waiting for the host';
+          $('no-game-box').classList.remove('hidden');
           $('invite-banner').classList.add('hidden');
           $('seat-grid').innerHTML = '';
           $('seat-availability').textContent = '';
-          $('gate-subtitle').textContent = 'Open your invite link to join a table';
           $('join-btn').disabled = true;
+          $('join-error').classList.add('hidden');
+          setConn('No game yet', false);
           return;
         }
-
-        wrap.classList.add('hidden');
-        $('join-btn').disabled = true;
-        $('gate-subtitle').textContent = 'Joining table…';
-
-        try {
-          const info = await api(`api/table?t=${encodeURIComponent(State.token)}`);
-          renderJoin(info);
-        } catch (err) {
-          $('gate-subtitle').textContent = 'Invite problem';
-          $('join-error').textContent = err.message;
-          $('join-error').classList.remove('hidden');
-          // Let them paste a different link.
-          wrap.classList.remove('hidden');
-          setConn('Invite rejected', false);
-        }
+        $('no-game-box').classList.add('hidden');
+        renderJoin(house);
       }
 
-      function renderJoin(info) {
-        const invite = info.invite;
-        const table = info.table;
-        $('invite-banner').classList.remove('hidden');
-        $('invite-label').textContent = invite.label || 'Camel Up';
-        $('invite-code').textContent = invite.code;
-        $('gate-subtitle').textContent = table
-          ? (table.phase === 'lobby' ? 'Lobby open — pick a seat' : `Race ${table.phase}`)
-          : 'You are the first here — you will host';
+      function renderJoin(house) {
+        const seats = house.seats.filter((row) => row.kind === 'human').sort((a, b) => a.seat - b.seat);
+        const open = seats.filter((row) => !row.name);
 
-        // A new table starts with one seat: the first person in is the host.
-        const seats = table
-          ? table.seats.filter((row) => row.kind === 'human').sort((a, b) => a.seat - b.seat)
-          : [{ seat: 0, kind: 'human', sid: null, name: '' }];
-        const open = seats.filter((row) => !row.sid);
+        $('gate-subtitle').textContent = house.phase === 'lobby'
+          ? 'Pick an open seat'
+          : (house.phase === 'playing' ? 'Race in progress' : 'Race finished');
+        $('invite-banner').classList.remove('hidden');
+        $('invite-label').textContent = `${house.seatCount} seats · ${house.aiCount} robot${house.aiCount === 1 ? '' : 's'}`;
 
         let free = 0;
         const grid = $('seat-grid');
@@ -207,11 +171,11 @@
         seats.forEach((row) => {
           const btn = document.createElement('button');
           btn.type = 'button';
-          if (row.sid) {
+          if (row.name) {
             btn.className = 'seat-btn taken w-full px-3 py-2.5 rounded-xl bg-black/30 border border-amber-500/15 text-left';
             btn.disabled = true;
             btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/60">Seat ${row.seat + 1}</div>
-              <div class="text-xs font-semibold text-amber-100/70 truncate">${esc(row.name || 'Player')}</div>`;
+              <div class="text-xs font-semibold text-amber-100/70 truncate">${esc(row.name)}</div>`;
           } else {
             free += 1;
             btn.className = 'seat-btn w-full px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-left';
@@ -229,16 +193,16 @@
         State.chosenSeat = undefined;
         $('seat-availability').textContent = `${free} open seat${free === 1 ? '' : 's'}`;
 
-        const joinable = !table || table.phase === 'lobby';
+        const joinable = house.phase === 'lobby';
         $('join-btn').disabled = !joinable || free === 0;
-        if (table && table.phase === 'playing') {
+        if (house.phase === 'playing') {
           $('join-error').textContent = 'The race is running — ask the host to open a new round.';
           $('join-error').classList.remove('hidden');
-        } else if (table && table.phase === 'finished') {
-          $('join-error').textContent = 'This race finished — ask the host to open a new round.';
+        } else if (house.phase === 'finished') {
+          $('join-error').textContent = 'This race finished — the host can open a new round.';
           $('join-error').classList.remove('hidden');
         } else if (free === 0) {
-          $('join-error').textContent = 'The host has not opened a seat for you yet.';
+          $('join-error').textContent = 'No open seat — ask the host to add one.';
           $('join-error').classList.remove('hidden');
         } else {
           $('join-error').classList.add('hidden');
@@ -251,10 +215,7 @@
         localStorage.setItem('camelup_v2_name', name);
         $('join-btn').disabled = true;
         try {
-          const view = await api('api/join', {
-            method: 'POST',
-            body: { token: State.token, name, seat: State.chosenSeat }
-          });
+          const view = await api('api/join', { method: 'POST', body: { name, seat: State.chosenSeat } });
           enterTable(view);
         } catch (err) {
           $('join-error').textContent = err.message;
@@ -264,8 +225,6 @@
       }
 
       function enterTable(view) {
-        State.token = view.invite ? view.invite.code : State.token;
-        if (State.token) localStorage.setItem('camelup_v2_invite', State.token);
         render(view);
         connect();
       }
@@ -294,6 +253,7 @@
           if (err.status === 401) {
             State.polling = false;
             setConn('Session lost', false);
+            showToast(err.message, 'error');
             showJoin();
             return;
           }
@@ -370,6 +330,7 @@
         Scene3D.syncCamels(st.stacks, true);
         Scene3D.syncDesertTiles({});
         Scene3D.syncRolledDice([]);
+        $('gate-subtitle').textContent = st.phase === 'lobby' ? 'Table open — share this page' : 'Race in progress';
         setConn('Lobby', true);
 
         const isHost = view.you.isHost;
@@ -395,6 +356,15 @@
             el.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-dashed border-amber-500/25';
             el.innerHTML = `<span class="text-sm text-amber-200/60">${SEAT_ICONS[row.seat % 8]} Open seat — share the link</span>
               <span class="text-[10px] text-amber-300/50">waiting</span>`;
+          }
+          if (isHost && row.sid && row.sid !== view.you.sid) {
+            const rv = document.createElement('button');
+            rv.type = 'button';
+            rv.className = 'ml-2 px-2 py-0.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-[11px]';
+            rv.textContent = 'revoke';
+            rv.title = 'Revoke this player\'s access token';
+            rv.addEventListener('click', () => lobbyRevoke(row.seat));
+            el.appendChild(rv);
           }
           if (isHost && !row.sid) {
             const rm = document.createElement('button');
@@ -429,6 +399,15 @@
       async function lobbyAdd(kind) {
         try { render(await api('api/lobby/seat', { method: 'POST', body: { kind } })); }
         catch (err) { showToast(err.message, 'error'); }
+      }
+
+      async function lobbyRevoke(seat) {
+        try {
+          render(await api('api/lobby/revoke', { method: 'POST', body: { seat } }));
+          showToast('Access revoked — that browser cannot rejoin this table.', 'info');
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
       }
 
       async function lobbyRemove(seat) {
@@ -742,7 +721,6 @@
           if (!el) return;
           const on = v === id;
           el.classList.toggle('hidden', !on);
-          // Only the centred setup/login cards are flex containers; the dashboard must stay block.
           if (v !== 'admin-dashboard-view') el.classList.toggle('flex', on);
         });
       }
@@ -769,7 +747,7 @@
           if (!status.configured) { showAdminView('admin-setup-view'); return; }
           if (!status.loggedIn) { showAdminView('admin-pin-view'); return; }
           showAdminView('admin-dashboard-view');
-          await loadInvites();
+          await loadAdminGame();
         } catch (err) {
           showToast(err.message, 'error');
           showAdminView('admin-pin-view');
@@ -823,75 +801,71 @@
         }
       }
 
-      function expiresLabel(inv) {
-        if (!inv.expiresAt) return 'never';
-        const ms = inv.expiresAt - Date.now();
-        if (ms <= 0) return 'expired';
-        const h = Math.floor(ms / 3600000);
-        if (h >= 48) return `in ${Math.floor(h / 24)}d`;
-        if (h >= 1) return `in ${h}h`;
-        return `in ${Math.max(1, Math.floor(ms / 60000))}m`;
+      let deleteArmed = false;
+
+      async function loadAdminGame() {
+        const house = await api('api/house');
+        $('admin-game-none').classList.toggle('hidden', house.exists);
+        $('admin-game-exists').classList.toggle('hidden', !house.exists);
+        deleteArmed = false;
+        $('admin-delete-game').textContent = 'Delete game';
+        if (!house.exists) return;
+
+        const humans = house.seats.filter((row) => row.kind === 'human').length;
+        $('admin-game-summary').textContent = `${house.phase} · ${house.seatCount}/5 seats · ${humans} human · ${house.aiCount} robot${house.aiCount === 1 ? '' : 's'}`;
+        $('admin-open-lobby').disabled = house.phase !== 'lobby';
+        $('admin-start-game').disabled = house.phase !== 'lobby' || house.seatCount < 2;
+        $('admin-start-game').classList.toggle('hidden', house.phase !== 'lobby');
+        $('admin-reset-game').classList.toggle('hidden', house.phase !== 'finished');
       }
 
-      async function loadInvites() {
+      async function adminCreateGame() {
         try {
-          const data = await api('api/admin/invites');
-          renderInvites(data.invites);
+          const name = $('admin-host-name').value.trim() || 'Host';
+          localStorage.setItem('camelup_v2_name', name);
+          const view = await api('api/admin/game', { method: 'POST', body: { name } });
+          closeAdmin();
+          enterTable(view);
+          showToast('Game created — add human seats and robots.', 'success');
         } catch (err) {
-          if (err.status === 401) { State.admin = false; showAdminView('admin-pin-view'); }
-          else showToast(err.message, 'error');
+          showToast(err.message, 'error');
         }
       }
 
-      function renderInvites(invites) {
-        $('invite-count-badge').textContent = invites.length;
-        const tbody = $('admin-invites-tbody');
-        tbody.innerHTML = '';
-        $('admin-invites-empty').classList.toggle('hidden', invites.length > 0);
-        invites.forEach((inv) => {
-          const t = inv.table;
-          const tableText = t
-            ? `${t.phase}${t.players && t.players.length ? ` · ${t.players.length}p` : ''}`
-            : 'not opened';
-          const tr = document.createElement('tr');
-          tr.innerHTML = `<td class="py-2 pr-3 text-amber-100/90 font-semibold">${esc(inv.label)}</td>
-            <td class="py-2 pr-3 font-mono text-amber-200/80 text-[11px]">${esc(inv.code)}</td>
-            <td class="py-2 pr-3 text-[11px] ${inv.revoked ? 'text-rose-300' : 'text-amber-200/70'}">${inv.revoked ? 'revoked' : expiresLabel(inv)}</td>
-            <td class="py-2 pr-3 text-[11px] text-amber-200/70">${esc(tableText)}</td>
-            <td class="py-2 text-right whitespace-nowrap space-x-1">
-              <button data-act="link" class="px-2 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200">Copy link</button>
-              ${inv.revoked ? '' : '<button data-act="revoke" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200">Revoke</button>'}
-            </td>`;
-          tr.querySelector('[data-act="link"]').addEventListener('click', () => copyText(inv.url, 'Invite link copied'));
-          const rev = tr.querySelector('[data-act="revoke"]');
-          if (rev) rev.addEventListener('click', async () => {
-            try { await api('api/admin/revoke', { method: 'POST', body: { code: inv.code } }); await loadInvites(); showToast('Link revoked.', 'info'); }
-            catch (err) { showToast(err.message, 'error'); }
-          });
-          tbody.appendChild(tr);
-        });
-      }
-
-      async function issueInvite() {
-        const btn = $('issue-invite-btn');
-        btn.disabled = true;
+      async function adminStartGame() {
         try {
-          const data = await api('api/admin/invite', {
-            method: 'POST',
-            body: {
-              label: $('admin-invite-label').value.trim() || 'Table',
-              ttlHours: Number($('admin-invite-ttl').value)
-            }
-          });
-          $('new-invite-box').classList.remove('hidden');
-          $('new-invite-url').value = data.invite.url;
-          $('admin-invite-label').value = '';
-          await loadInvites();
-          showToast('Link created — copy it from the green box.', 'success');
+          closeAdmin();
+          render(await api('api/start', { method: 'POST', body: {} }));
         } catch (err) {
           showToast(err.message, 'error');
-        } finally {
-          btn.disabled = false;
+          await refreshAdmin();
+        }
+      }
+
+      async function adminResetGame() {
+        try {
+          closeAdmin();
+          render(await api('api/reset', { method: 'POST', body: {} }));
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
+
+      async function adminDeleteGame() {
+        if (!deleteArmed) {
+          deleteArmed = true;
+          $('admin-delete-game').textContent = 'Click again to delete';
+          setTimeout(() => { deleteArmed = false; $('admin-delete-game').textContent = 'Delete game'; }, 4000);
+          return;
+        }
+        try {
+          await api('api/admin/game', { method: 'DELETE' });
+          closeAdmin();
+          State.polling = false;
+          await showJoin();
+          showToast('Game deleted.', 'info');
+        } catch (err) {
+          showToast(err.message, 'error');
         }
       }
 
@@ -900,17 +874,6 @@
       function bindUI() {
         $('join-btn').addEventListener('click', joinTable);
         $('player-name-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinTable(); });
-        $('paste-invite-btn').addEventListener('click', () => {
-          const raw = $('paste-invite').value.trim();
-          const m = /[?&]t=([A-Za-z0-9-]+)/.exec(raw);
-          const code = (m ? m[1] : raw).trim().toUpperCase();
-          if (!/^CML-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code)) { showToast('That does not look like an invite link.', 'error'); return; }
-          State.token = code;
-          localStorage.setItem('camelup_v2_invite', code);
-          $('join-error').classList.add('hidden');
-          showJoin();
-        });
-
         $('start-game-btn').addEventListener('click', async () => {
           try { render(await api('api/start', { method: 'POST', body: {} })); }
           catch (err) { showToast(err.message, 'error'); }
@@ -947,8 +910,11 @@
         $('admin-setup-btn').addEventListener('click', submitSetup);
         $('admin-setup-confirm').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitSetup(); });
         $('admin-change-password-btn').addEventListener('click', changePassword);
-        $('issue-invite-btn').addEventListener('click', issueInvite);
-        $('copy-new-invite').addEventListener('click', () => copyText($('new-invite-url').value, 'Invite link copied'));
+        $('admin-create-game').addEventListener('click', adminCreateGame);
+        $('admin-start-game').addEventListener('click', adminStartGame);
+        $('admin-reset-game').addEventListener('click', adminResetGame);
+        $('admin-delete-game').addEventListener('click', adminDeleteGame);
+        $('admin-open-lobby').addEventListener('click', () => { closeAdmin(); showJoin(); });
 
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
       }

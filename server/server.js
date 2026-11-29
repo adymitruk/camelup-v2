@@ -5,6 +5,7 @@
  *   GET  /                       the client (public/index.html)
  *   POST /api/join               {token|none, name, seat}  -> player session
  *   GET  /api/state              projection + your seat
+ *   GET  /api/house              is a game set up? public seat list
  *   GET  /api/poll?since=N       long poll: returns when the log moves (or after 25 s)
  *   POST /api/lobby/seat         host: {kind:'human'|'ai'} (add a seat)
  *   POST /api/lobby/remove       host: {seat} (empty seats and robots)
@@ -12,9 +13,6 @@
  *   POST /api/action             {type:'SHAKE'|'LEG_BET'|'DESERT_TILE'|'RACE_BET', ...}
  *   POST /api/reset              host: reopen the table after a finished race
  *   POST /api/admin/login        {pin}
- *   GET  /api/admin/invites      list + share URLs
- *   POST /api/admin/invite       {label, seats, ttlHours}
- *   POST /api/admin/revoke       {code}
  *   GET  /api/health
  */
 
@@ -32,6 +30,7 @@ const PORT = Number(ENV.CAMELUP_V2_PORT || 8120);
 const BASE_PATH = (ENV.CAMELUP_V2_BASE || '/camelup-v2').replace(/\/$/, '');
 const DATA_DIR = ENV.CAMELUP_V2_DATA || path.join(os.homedir(), 'services', 'camelup-v2', 'data');
 const PUBLIC_DIR = ENV.CAMELUP_V2_PUBLIC || path.join(__dirname, '..', 'public');
+const HOUSE_ID = 'HOUSE';   // one table, served at the base URL
 const PASSWORD_FILE = ENV.CAMELUP_V2_PASSWORD_FILE || path.join(os.homedir(), '.hermes', 'credentials', 'camelup-v2-admin-password');
 const SECRET_FILE = ENV.CAMELUP_V2_SECRET_FILE || path.join(os.homedir(), 'services', 'camelup-v2', 'secret.key');
 const PUBLIC_BASE = ENV.CAMELUP_V2_PUBLIC_BASE || '';   // e.g. https://apps.dymitruk.com/camelup-v2
@@ -183,6 +182,12 @@ function passwordFingerprint() {
   }
 }
 
+function revokedSession(sess) {
+  if (!sess) return false;
+  const st = store.state(sess.tableId);
+  return !!(st && Array.isArray(st.revokedSids) && st.revokedSids.includes(sess.sid));
+}
+
 function isHost(state, sid) {
   return !!sid && (state.hostSid === sid || state.hostPid === sid);
 }
@@ -197,13 +202,11 @@ function viewFor(tableId, sid) {
   const state = d.state;
   const mySeats = state.seats.filter((s) => s.sid === sid);
   const myPlayers = state.players.filter((p) => p.sid === sid);
-  const inv = store.invite(state.inviteCode);
   const cur = currentPlayer(state);
   return {
     tableId,
     seq: d.seq,
     phase: state.phase,
-    invite: inv ? { code: inv.code, label: inv.label, maxSeats: inv.maxSeats, expiresAt: inv.expiresAt } : null,
     state,
     you: {
       sid: sid || null,
@@ -215,13 +218,6 @@ function viewFor(tableId, sid) {
       isCurrent: !!(cur && sid && cur.sid === sid)
     }
   };
-}
-
-function inviteUrl(req, code) {
-  const base = PUBLIC_BASE
-    ? PUBLIC_BASE.replace(/\/$/, '')
-    : `${isSecure(req) ? 'https' : 'http'}://${req.headers.host || `127.0.0.1:${PORT}`}${BASE_PATH}`;
-  return `${base}/?t=${encodeURIComponent(code)}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -435,9 +431,8 @@ function seatPlan(state, sid, wanted) {
   return { seat: open[0].seat };
 }
 
-function seatCap(state) {
-  const inv = store.invite(state.inviteCode);
-  return inv ? inv.maxSeats : rules.SEAT_COUNT_MAX;
+function seatCap() {
+  return rules.SEAT_COUNT_MAX;
 }
 
 async function route(req, res, pathname, query) {
@@ -449,94 +444,62 @@ async function route(req, res, pathname, query) {
 
   /* ---------------- player session ---------------- */
 
-  if (pathname === '/api/table' && method === 'GET') {
-    const code = String(query.get('t') || '').trim().toUpperCase();
-    const usable = store.inviteUsable(code);
-    if (!usable.ok) return sendJson(res, 403, { error: usable.error });
-    const inv = usable.invite;
-    const tableId = inv.tableId;
-    if (!tableId) {
-      return sendJson(res, 200, {
-        invite: { code: inv.code, label: inv.label, maxSeats: inv.maxSeats, expiresAt: inv.expiresAt },
-        table: null
-      });
-    }
-    const st = store.state(tableId);
-    if (!st) return sendJson(res, 404, { error: 'Table not found.' });
+  if (pathname === '/api/house' && method === 'GET') {
+    const d = store.load(HOUSE_ID);
+    if (!d) return sendJson(res, 200, { exists: false });
+    const st = d.state;
     return sendJson(res, 200, {
-      invite: { code: inv.code, label: inv.label, maxSeats: inv.maxSeats, expiresAt: inv.expiresAt },
-      table: {
-        tableId, phase: st.phase, seatCount: st.seatCount, aiCount: st.aiCount,
-        seats: st.seats, hostPid: st.hostPid, players: st.players.map((p) => ({ name: p.name, isAI: p.isAI }))
-      }
+      exists: true,
+      tableId: HOUSE_ID,
+      phase: st.phase,
+      seatCount: st.seatCount,
+      aiCount: st.aiCount,
+      seats: st.seats.map((row) => ({
+        seat: row.seat,
+        kind: row.kind,
+        name: row.kind === 'human' && !row.sid ? '' : row.name
+      }))
     });
   }
 
   if (pathname === '/api/join' && method === 'POST') {
     const body = await readBody(req);
-    const token = String(body.token || query.get('t') || '').trim().toUpperCase();
     const name = sanitizeName(body.name) || 'Explorer';
     const existing = playerSession(req);
     const sid = existing && existing.sid ? existing.sid : crypto.randomBytes(9).toString('hex');
 
-    // Reconnect with no new invite: the cookie names the table.
-    if (!token) {
-      if (!existing || !store.load(existing.tableId)) {
-        return sendJson(res, 400, { error: 'An invite link is required.' });
-      }
-      const view = viewFor(existing.tableId, sid);
-      if (!view) return sendJson(res, 404, { error: 'Table not found.' });
-      return sendJson(res, 200, { ...view, resumed: true });
-    }
-
-    const usable = store.inviteUsable(token);
-    if (!usable.ok) return sendJson(res, 403, { error: usable.error });
-
-    let invite = usable.invite;
-    let tableId = invite.tableId;
-    if (!tableId) {
-      tableId = store.createTable(invite);
-      invite = store.invite(token);
-      tableId = invite.tableId;
-    }
-
-    const d = store.load(tableId);
-    if (!d) return sendJson(res, 500, { error: 'Could not open the table.' });
+    const d = store.load(HOUSE_ID);
+    if (!d) return sendJson(res, 409, { error: 'The host has not set up a game yet.' });
     const st = d.state;
-    const mine = st.seats.filter((s) => s.sid === sid);
+    if (Array.isArray(st.revokedSids) && st.revokedSids.includes(sid)) {
+      return sendJson(res, 403, { error: 'Your access to this table was revoked.' });
+    }
+    const mine = st.seats.filter((row) => row.sid === sid);
 
-    // Mid-game: only browsers that already own a seat may come back.
     if (st.phase !== 'lobby') {
       if (!mine.length) {
         return sendJson(res, 409, {
           error: st.phase === 'finished'
-            ? 'This race has finished. Ask the host to open a new round.'
+            ? 'This race has finished. The host can open a new round.'
             : 'The race is already running. Ask the host for a seat next round.'
         });
       }
-      setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
-      return sendJson(res, 200, { ...viewFor(tableId, sid), resumed: true });
+      setCookie(res, 'camelup_v2_player', sign({ sid, tableId: HOUSE_ID, iat: Date.now() }), { secure: isSecure(req) });
+      return sendJson(res, 200, { ...viewFor(HOUSE_ID, sid), resumed: true });
     }
 
-    // Lobby: with a seat request we add a player on this screen; without one we resume.
     const wanted = body.seat === undefined || body.seat === null || body.seat === '' ? null : body.seat;
     if (wanted === null && mine.length) {
-      setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
-      return sendJson(res, 200, { ...viewFor(tableId, sid), resumed: true });
+      setCookie(res, 'camelup_v2_player', sign({ sid, tableId: HOUSE_ID, iat: Date.now() }), { secure: isSecure(req) });
+      return sendJson(res, 200, { ...viewFor(HOUSE_ID, sid), resumed: true });
     }
 
-    let seat;
-    if (!st.seats.length) {
-      seat = 0; // the first person in opens seat 1 and becomes the host
-    } else {
-      const plan = seatPlan(st, sid, wanted);
-      if (plan.error) return sendJson(res, 409, { error: plan.error });
-      seat = plan.seat;
-    }
-    const pid = `p-${seat}-${crypto.randomBytes(3).toString('hex')}`;
-    append(tableId, { type: 'PLAYER_JOINED', payload: { seat, sid, pid, name } }, sid);
-    setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
-    return sendJson(res, 200, { ...viewFor(tableId, sid), joined: true });
+    const plan = seatPlan(st, sid, wanted);
+    if (plan.error) return sendJson(res, 409, { error: plan.error });
+    const pid = `p-${plan.seat}-${crypto.randomBytes(3).toString('hex')}`;
+    append(HOUSE_ID, { type: 'PLAYER_JOINED', payload: { seat: plan.seat, sid, pid, name } }, sid);
+    setCookie(res, 'camelup_v2_player', sign({ sid, tableId: HOUSE_ID, iat: Date.now() }), { secure: isSecure(req) });
+    return sendJson(res, 200, { ...viewFor(HOUSE_ID, sid), joined: true });
   }
 
   if (pathname === '/api/lobby/seat' && method === 'POST') {
@@ -544,12 +507,12 @@ async function route(req, res, pathname, query) {
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
+    if (!isHost(d.state, sess.sid) && !adminSession(req)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
     if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
     const body = await readBody(req);
     const kind = body.kind === 'ai' ? 'ai' : 'human';
-    if (d.state.seats.length >= seatCap(d.state)) {
-      return sendJson(res, 409, { error: `This table is full (${seatCap(d.state)} seats).` });
+    if (d.state.seats.length >= seatCap()) {
+      return sendJson(res, 409, { error: `This table is full (${seatCap()} seats).` });
     }
     const seat = nextFreeSeat(d.state);
     const used = d.state.seats.filter((row) => row.kind === 'ai').map((row) => row.name);
@@ -565,7 +528,7 @@ async function route(req, res, pathname, query) {
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
+    if (!isHost(d.state, sess.sid) && !adminSession(req)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
     if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
     const body = await readBody(req);
     const seat = Number(body.seat);
@@ -576,9 +539,33 @@ async function route(req, res, pathname, query) {
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
+  if (pathname === '/api/lobby/revoke' && method === 'POST') {
+    const sess = playerSession(req);
+    const admin = adminSession(req);
+    if (!sess && !admin) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    const tableId = sess ? sess.tableId : HOUSE_ID;
+    const d = store.load(tableId);
+    if (!d) return sendJson(res, 404, { error: 'Table not found.' });
+    if (!admin && !isHost(d.state, sess.sid)) {
+      return sendJson(res, 403, { error: 'Only the host can revoke access.' });
+    }
+    if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'Revoke seats before the race starts.' });
+    const body = await readBody(req);
+    const seat = Number(body.seat);
+    const row = d.state.seats.find((s) => s.seat === seat);
+    if (!row || !row.sid) return sendJson(res, 404, { error: 'No player in that seat.' });
+    if (sess && row.sid === sess.sid) return sendJson(res, 409, { error: 'You cannot revoke your own seat.' });
+    append(tableId, { type: 'PLAYER_REVOKED', payload: { sid: row.sid, seat } }, sess ? sess.sid : 'admin');
+    return sendJson(res, 200, viewFor(tableId, sess ? sess.sid : null));
+  }
+
   if (pathname === '/api/state' && method === 'GET') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    if (revokedSession(sess)) {
+      // Keep the cookie: the revoked sid must stay locked out, not rotate to a new one.
+      return sendJson(res, 401, { error: 'Your seat was revoked by the host.' });
+    }
     advanceBots(sess.tableId);
     const view = viewFor(sess.tableId, sess.sid);
     if (!view) return sendJson(res, 404, { error: 'Table not found.' });
@@ -588,6 +575,10 @@ async function route(req, res, pathname, query) {
   if (pathname === '/api/poll' && method === 'GET') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    if (revokedSession(sess)) {
+      // Keep the cookie: the revoked sid must stay locked out, not rotate to a new one.
+      return sendJson(res, 401, { error: 'Your seat was revoked by the host.' });
+    }
     const since = Number(query.get('since') || 0);
     const deadline = Date.now() + POLL_HOLD_MS;
     let view = null;
@@ -607,9 +598,13 @@ async function route(req, res, pathname, query) {
   if (pathname === '/api/start' && method === 'POST') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    if (revokedSession(sess)) {
+      // Keep the cookie: the revoked sid must stay locked out, not rotate to a new one.
+      return sendJson(res, 401, { error: 'Your seat was revoked by the host.' });
+    }
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can start the race.' });
+    if (!isHost(d.state, sess.sid) && !adminSession(req)) return sendJson(res, 403, { error: 'Only the host can start the race.' });
     if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
     const started = startRound(sess.tableId);
     if (!started.ok) return sendJson(res, 409, { error: started.error });
@@ -620,6 +615,10 @@ async function route(req, res, pathname, query) {
   if (pathname === '/api/action' && method === 'POST') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    if (revokedSession(sess)) {
+      // Keep the cookie: the revoked sid must stay locked out, not rotate to a new one.
+      return sendJson(res, 401, { error: 'Your seat was revoked by the host.' });
+    }
     const body = await readBody(req);
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
@@ -638,9 +637,13 @@ async function route(req, res, pathname, query) {
   if (pathname === '/api/reset' && method === 'POST') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    if (revokedSession(sess)) {
+      // Keep the cookie: the revoked sid must stay locked out, not rotate to a new one.
+      return sendJson(res, 401, { error: 'Your seat was revoked by the host.' });
+    }
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can reopen the table.' });
+    if (!isHost(d.state, sess.sid) && !adminSession(req)) return sendJson(res, 403, { error: 'Only the host can reopen the table.' });
     if (d.state.phase !== 'finished') return sendJson(res, 409, { error: 'The race is still running.' });
     append(sess.tableId, { type: 'ROUND_RESET', payload: {} }, sess.sid);
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
@@ -711,37 +714,32 @@ async function route(req, res, pathname, query) {
     return sendJson(res, 200, { ok: true });
   }
 
-  if (pathname === '/api/admin/invites' && method === 'GET') {
-    if (!adminSession(req)) return sendJson(res, 401, { error: 'Admin login required.' });
-    const tables = store.tables();
-    const invites = store.invitesList().map((inv) => {
-      const t = inv.tableId ? tables[inv.tableId] : null;
-      return {
-        ...inv,
-        url: inviteUrl(req, inv.code),
-        table: t ? { phase: t.phase, round: t.round, players: t.players, seats: t.seats, updatedAt: t.updatedAt } : null
-      };
-    });
-    return sendJson(res, 200, { invites });
-  }
-
-  if (pathname === '/api/admin/invite' && method === 'POST') {
+  if (pathname === '/api/admin/game' && method === 'POST') {
     if (!adminSession(req)) return sendJson(res, 401, { error: 'Admin login required.' });
     const body = await readBody(req);
-    const inv = store.issueInvite({
-      label: sanitizeName(body.label) || 'Table',
-      maxSeats: Number(body.seats) || 6,
-      ttlHours: Number(body.ttlHours) || 0
-    });
-    return sendJson(res, 200, { invite: { ...inv, url: inviteUrl(req, inv.code) } });
+    const name = sanitizeName(body.name) || 'Host';
+    const existing = playerSession(req);
+    const sid = existing && existing.sid ? existing.sid : crypto.randomBytes(9).toString('hex');
+
+    if (!store.load(HOUSE_ID)) {
+      store.createHouse(HOUSE_ID);
+      append(HOUSE_ID, {
+        type: 'PLAYER_JOINED',
+        payload: { seat: 0, sid, pid: `p-0-${crypto.randomBytes(3).toString('hex')}`, name }
+      }, sid);
+    }
+    setCookie(res, 'camelup_v2_player', sign({ sid, tableId: HOUSE_ID, iat: Date.now() }), { secure: isSecure(req) });
+    return sendJson(res, 200, { ...viewFor(HOUSE_ID, sid), created: true });
   }
 
-  if (pathname === '/api/admin/revoke' && method === 'POST') {
+  if (pathname === '/api/admin/game' && method === 'DELETE') {
     if (!adminSession(req)) return sendJson(res, 401, { error: 'Admin login required.' });
-    const body = await readBody(req);
-    const inv = store.revokeInvite(body.code);
-    if (!inv) return sendJson(res, 404, { error: 'Unknown invite.' });
-    return sendJson(res, 200, { ok: true, invite: { ...inv, url: inviteUrl(req, inv.code) } });
+    const d = store.load(HOUSE_ID);
+    if (!d) return sendJson(res, 404, { error: 'No game set up.' });
+    if (d.state.phase === 'playing') return sendJson(res, 409, { error: 'Finish or abandon the race first.' });
+    store.removeTable(HOUSE_ID);
+    setCookie(res, 'camelup_v2_player', '', { maxAge: 0, secure: isSecure(req) });
+    return sendJson(res, 200, { ok: true });
   }
 
   if (pathname === '/api/admin/events' && method === 'GET') {
