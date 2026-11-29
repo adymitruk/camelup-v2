@@ -109,6 +109,60 @@
         return tex;
       }
 
+      function makeDesertTileSignSprite(ownerName, ownerIcon, ownerColorCss, isOasis) {
+        const actionText = isOasis ? '📣 CHEER +1' : '👎 BOO −1';
+        const whoText = `${ownerIcon || ''} ${String(ownerName || 'Player').slice(0, 14)}`.trim();
+        const fontTop = 'bold 26px Inter, sans-serif';
+        const fontBot = '800 28px Inter, sans-serif';
+        const scratch = document.createElement('canvas').getContext('2d');
+        scratch.font = fontTop;
+        const w1 = Math.ceil(scratch.measureText(whoText).width);
+        scratch.font = fontBot;
+        const w2 = Math.ceil(scratch.measureText(actionText).width);
+        const w = Math.max(230, Math.max(w1, w2) + 56);
+        const h = 104;
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d');
+        const pad = 6;
+        const r = 20;
+        ctx.fillStyle = isOasis ? 'rgba(6, 78, 59, 0.94)' : 'rgba(136, 19, 55, 0.94)';
+        ctx.beginPath();
+        ctx.moveTo(pad + r, pad);
+        ctx.lineTo(w - pad - r, pad);
+        ctx.quadraticCurveTo(w - pad, pad, w - pad, pad + r);
+        ctx.lineTo(w - pad, h - pad - r);
+        ctx.quadraticCurveTo(w - pad, h - pad, w - pad - r, h - pad);
+        ctx.lineTo(pad + r, h - pad);
+        ctx.quadraticCurveTo(pad, h - pad, pad, h - pad - r);
+        ctx.lineTo(pad, pad + r);
+        ctx.quadraticCurveTo(pad, pad, pad + r, pad);
+        ctx.closePath();
+        ctx.fill();
+        // Crisp owner-colour outer border so ownership pops immediately
+        ctx.strokeStyle = ownerColorCss || '#fbbf24';
+        ctx.lineWidth = 7;
+        ctx.stroke();
+        // Top row: owner icon + name in owner colour
+        ctx.fillStyle = ownerColorCss || '#fef3c7';
+        ctx.font = fontTop;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(whoText, w / 2, 34);
+        // Bottom row: CHEER +1 or BOO -1 in bright high-contrast text
+        ctx.fillStyle = isOasis ? '#a7f3d0' : '#fecdd3';
+        ctx.font = fontBot;
+        ctx.fillText(actionText, w / 2, 72);
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+        const sp = new THREE.Sprite(mat);
+        const unit = 1 / 108;
+        sp.scale.set(w * unit, h * unit, 1);
+        sp.renderOrder = 18;
+        return sp;
+      }
+
       function makePointsBadgeSprite(text, bgCss = '#065f46', borderCss = '#34d399', textCss = '#ecfdf5', scaleMul = 1.0) {
         const font = 'bold 34px Inter, sans-serif';
         const scratch = document.createElement('canvas').getContext('2d');
@@ -175,23 +229,37 @@
         ticketOrigin: new THREE.Vector3(-2.3, 0.45, 2.35),
         pyramidGroup: null,
         palms: [],
-        wind: { dir: 0.6, dirTarget: 0.6, strength: 0.25, target: 0.35, nextGustAt: 2.0 },
+        wind: {
+          dirX: Math.cos(0.7),
+          dirZ: Math.sin(0.7),
+          targetDirX: Math.cos(0.7),
+          targetDirZ: Math.sin(0.7),
+          gustStart: -10,
+          gustDur: 4.5,
+          gustPeak: 0,
+          nextGustAt: 0.8 + Math.random() * 1.4,
+          strength: 0.10
+        },
 
         // 3D characters & trays around the perimeter (keyed by seat index 0..4)
         playerStations: {},       // seat -> { group, figure, halo, orb, nameplate, trayGroup, trayPos, coinPos, cardPos, angle }
         activeTurnSeat: null,
 
         // Active animations
+        animGen: 0,
+        pauseTimers: [],
         pyramidShakeT: 0,
         flights: [],              // { mesh, from, to, arcH, t, dur, spin, resolve }
         pulseRings: [],           // { mesh, t, dur }
         particles: [],            // { mesh, vx, vy, vz, rx, ry, rz, gravity, drag, t, dur }
+        floatingBadges: [],       // { sprite, baseY, riseH, t, dur }
         camelAnim: null,          // active multi-camel waypoint animation
 
         // Direct 3D placement mode
         placementMode: null,      // null or { validSpaces: Set, tileType: 'oasis'|'mirage' }
         hoveredSpace: null,
-        onBoardClick: null,       // callback({ kind:'pyramid'|'legBet'|'space', camelId?, spaceIdx? })
+        onBoardClick: null,       // callback({ kind:'pyramid'|'legBet'|'space'|'desertTile', camelId?, spaceIdx? })
+        onTileHit: null,          // callback(tileHit) fired right when a camel steps on a Cheer/Boo tile
 
         orbit: {
           theta: 0.42,
@@ -386,26 +454,12 @@
           archGroup.rotation.y = -finishAngle + Math.PI / 2;
           this.scene.add(archGroup);
 
-          // Post-finish winner's runway (spaces 16, 17, 18) sweeping cleanly THROUGH the finish arch
-          // onto the outer lane past Space 1/2/3 so finishers burst past the checkered line!
-          this.finishCoords = [];
-          for (let f = 0; f < 3; f++) {
-            const a = ((0.15 + f * 0.85) / 16) * Math.PI * 2 - Math.PI / 2;
-            const rf = 9.55 + f * 0.25;
-            const fx = Math.cos(a) * rf;
-            const fz = Math.sin(a) * rf;
-            this.finishCoords.push({ x: fx, z: fz, angle: a, heading: -a });
-          }
+          // Post-finish winner's runway (spaces 16, 17, 18) stays dead-center on the track
+          // through the finish arch onto Spaces 1/2/3 (stacking ON TOP of any camels there, never to the side!)
+          this.finishCoords = [0, 1, 2].map((s) => ({ ...this.spaceCoords[s] }));
 
-          // Reverse runoff (-1, -2, -3) for crazy camels crossing past Space 1
-          this.crazyFinishCoords = [];
-          for (let c = 0; c < 3; c++) {
-            const a = ((-1.1 - c * 0.85) / 16) * Math.PI * 2 - Math.PI / 2;
-            const rc = 5.45;
-            const cx = Math.cos(a) * rc;
-            const cz = Math.sin(a) * rc;
-            this.crazyFinishCoords.push({ x: cx, z: cz, angle: a, heading: -a });
-          }
+          // Reverse runoff (-1, -2, -3) for crazy camels crossing past Space 1 stays on track centerline (Spaces 16/15/14)
+          this.crazyFinishCoords = [15, 14, 13].map((s) => ({ ...this.spaceCoords[s] }));
         },
 
         coordForSpace(idx) {
@@ -579,9 +633,8 @@
             new THREE.MeshStandardMaterial({ color: 0x246b2c, roughness: 0.72, side: THREE.DoubleSide })
           ];
 
-          // Build a sculpted, arched, multi-segment palm frond geometry (higher polygon count!)
-          const makeFrondGeo = (length, maxWidth, droop) => {
-            const segs = 10;
+          // Build sculpted, arched, multi-segment palm frond rest data (per-frond bendable vertices!)
+          const makeFrondTemplate = (length, maxWidth, droop, segs = 8) => {
             const positions = [];
             const indices = [];
             for (let i = 0; i <= segs; i++) {
@@ -591,7 +644,7 @@
               const y = Math.sin(t * Math.PI * 0.72) * (0.45 * length * 0.28) - t * t * droop;
               // Tapered leaflet silhouette (narrow stem -> wide feathery middle -> pointed tip)
               const w = Math.sin(Math.pow(t, 0.72) * Math.PI) * maxWidth;
-              // Slight serrated leaflet flutter offset on alternate segments
+              // Slight serrated leaflet notch on alternate segments
               const serrate = (i > 1 && i < segs && i % 2 === 0) ? 0.86 : 1.0;
               const hw = w * serrate;
               const vDrop = hw * 0.28; // V-shaped crease along central rachis
@@ -602,79 +655,73 @@
               if (i < segs) {
                 const row = i * 3;
                 const next = (i + 1) * 3;
-                // Left half quad (2 tris)
                 indices.push(row, next, row + 1, row + 1, next, next + 1);
-                // Right half quad (2 tris)
                 indices.push(row + 1, next + 1, row + 2, row + 2, next + 1, next + 2);
               }
             }
+            return { restPos: new Float32Array(positions), indices, segs, length };
+          };
+
+          const lowerTpl = makeFrondTemplate(3.25, 0.62, 1.35, 8);
+          const upperTpl = makeFrondTemplate(2.65, 0.52, 0.78, 8);
+          const instantiateFrondGeo = (tpl) => {
             const geo = new THREE.BufferGeometry();
-            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-            geo.setIndex(indices);
+            geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tpl.restPos), 3));
+            geo.setIndex(tpl.indices);
             geo.computeVertexNormals();
             return geo;
           };
 
-          const lowerFrondGeo = makeFrondGeo(3.25, 0.62, 1.35);
-          const upperFrondGeo = makeFrondGeo(2.65, 0.52, 0.78);
-
           spots.forEach(([x, z], idx) => {
             const g = new THREE.Group();
             const leanDir = (idx * 1.9 + 0.4) % (Math.PI * 2);
-            const leanMag = 0.55 + (idx % 3) * 0.22;
+            const naturalCurve = 0.012 + (idx % 3) * 0.004;
             const height = 4.9 + (idx % 3) * 0.55;
 
-            // Curved 10-segment tapered trunk with bark rings (12 radial segments each)
+            // Articulated 10-joint flexible trunk so gusts curve/lean the whole palm smoothly to one side!
             const segCount = 10;
             const segH = height / segCount;
-            const trunkPivot = new THREE.Group();
-            g.add(trunkPivot);
+            const trunkJoints = [];
+            let parent = g;
 
-            let topX = 0, topY = 0, topZ = 0;
             for (let s = 0; s < segCount; s++) {
               const t0 = s / segCount;
               const t1 = (s + 1) / segCount;
-              const tm = (t0 + t1) * 0.5;
               const rBot = 0.44 * (1 - t0 * 0.56);
               const rTop = 0.44 * (1 - t1 * 0.56);
-              const curve0 = t0 * t0 * leanMag;
-              const curve1 = t1 * t1 * leanMag;
-              const cx = Math.cos(leanDir) * ((curve0 + curve1) * 0.5);
-              const cz = Math.sin(leanDir) * ((curve0 + curve1) * 0.5);
-              const cy = tm * height;
+              const weight = 0.28 + 0.72 * t1;
+
+              const joint = new THREE.Group();
+              if (s > 0) joint.position.set(0, segH, 0);
+              const baseRotZ = -Math.cos(leanDir) * naturalCurve * weight;
+              const baseRotX = Math.sin(leanDir) * naturalCurve * weight;
+              joint.rotation.set(baseRotX, 0, baseRotZ);
 
               const segMesh = new THREE.Mesh(
-                new THREE.CylinderGeometry(rTop, rBot * 1.06, segH * 1.08, 12),
+                new THREE.CylinderGeometry(rTop, rBot * 1.06, segH * 1.10, 12),
                 s % 2 === 0 ? trunkMatA : trunkMatB
               );
-              segMesh.position.set(cx, cy, cz);
-              const dx = Math.cos(leanDir) * (curve1 - curve0);
-              const dz = Math.sin(leanDir) * (curve1 - curve0);
-              segMesh.rotation.z = -Math.atan2(dx, segH);
-              segMesh.rotation.x = Math.atan2(dz, segH);
+              segMesh.position.set(0, segH * 0.5, 0);
               segMesh.castShadow = true;
-              trunkPivot.add(segMesh);
+              joint.add(segMesh);
 
-              // Subtle bark collar ring
               if (s > 0) {
                 const ring = new THREE.Mesh(
                   new THREE.TorusGeometry(rBot * 0.98, 0.035, 6, 12),
                   trunkMatB
                 );
                 ring.rotation.x = Math.PI / 2;
-                ring.position.set(Math.cos(leanDir) * curve0, t0 * height, Math.sin(leanDir) * curve0);
-                trunkPivot.add(ring);
+                joint.add(ring);
               }
-              if (s === segCount - 1) {
-                topX = Math.cos(leanDir) * curve1;
-                topY = height;
-                topZ = Math.sin(leanDir) * curve1;
-              }
+
+              parent.add(joint);
+              parent = joint;
+              trunkJoints.push({ joint, baseRotX, baseRotZ, weight });
             }
 
-            // Crown group with coconuts + 11 multi-segment arched fronds in 2 lush tiers
+            // Crown group attached directly to the top trunk joint so it rides & tilts seamlessly with trunk lean
             const crown = new THREE.Group();
-            crown.position.set(topX, topY, topZ);
+            crown.position.set(0, segH, 0);
 
             // Cluster of 4 coconuts under the fronds
             for (let c = 0; c < 4; c++) {
@@ -687,18 +734,23 @@
             }
 
             const frondEntries = [];
-            // Lower tier: 7 large arching fronds
+            // Lower tier: 7 large arching fronds with individually bendable geometry
             for (let f = 0; f < 7; f++) {
               const yaw = (f / 7) * Math.PI * 2 + idx * 0.45;
               const holder = new THREE.Group();
               holder.rotation.y = yaw;
               const basePitch = 0.12 + (f % 2) * 0.08;
-              const frond = new THREE.Mesh(lowerFrondGeo, leafMats[(f + idx) % leafMats.length]);
+              const geo = instantiateFrondGeo(lowerTpl);
+              const frond = new THREE.Mesh(geo, leafMats[(f + idx) % leafMats.length]);
               frond.rotation.x = basePitch;
               frond.castShadow = true;
               holder.add(frond);
               crown.add(holder);
-              frondEntries.push({ frond, yaw, basePitch, phase: idx * 1.3 + f * 0.9, flex: 1.0 });
+              frondEntries.push({
+                holder, frond, geo,
+                restPos: lowerTpl.restPos, segs: lowerTpl.segs, length: lowerTpl.length,
+                yaw, basePitch, phase: idx * 1.3 + f * 0.9, flex: 1.0
+              });
             }
             // Upper tier: 5 perkier crown fronds
             for (let f = 0; f < 5; f++) {
@@ -706,23 +758,29 @@
               const holder = new THREE.Group();
               holder.rotation.y = yaw;
               const basePitch = -0.34 - (f % 2) * 0.1;
-              const frond = new THREE.Mesh(upperFrondGeo, leafMats[(f + idx + 1) % leafMats.length]);
+              const geo = instantiateFrondGeo(upperTpl);
+              const frond = new THREE.Mesh(geo, leafMats[(f + idx + 1) % leafMats.length]);
               frond.rotation.x = basePitch;
               frond.castShadow = true;
               holder.add(frond);
               crown.add(holder);
-              frondEntries.push({ frond, yaw, basePitch, phase: idx * 2.1 + f * 1.15, flex: 0.78 });
+              frondEntries.push({
+                holder, frond, geo,
+                restPos: upperTpl.restPos, segs: upperTpl.segs, length: upperTpl.length,
+                yaw, basePitch, phase: idx * 2.1 + f * 1.15, flex: 0.82
+              });
             }
 
-            trunkPivot.add(crown);
+            parent.add(crown);
             g.position.set(x, -0.15, z);
             this.scene.add(g);
             this.palms.push({
-              trunkPivot,
+              x, z,
+              trunkJoints,
               crown,
               fronds: frondEntries,
               phase: idx * 1.17 + 0.3,
-              swayAmp: 0.85 + (idx % 3) * 0.18
+              swayAmp: 0.94 + (idx % 3) * 0.07
             });
           });
         },
@@ -1156,9 +1214,10 @@
         syncCamels(stacks, instant = false, finishRunoff = null, crazyRunoff = null) {
           if (!this.ready) return;
           const placed = new Set();
-          const placeStackAt = (stack, coord) => {
+          const placeStackAt = (stack, coord, baseHeight = 0) => {
             if (!coord || !Array.isArray(stack)) return;
-            stack.forEach((camelId, heightIdx) => {
+            stack.forEach((camelId, idx) => {
+              const heightIdx = baseHeight + idx;
               placed.add(camelId);
               const def = CAMEL_DEFS.find(c => c.id === camelId);
               const target = {
@@ -1180,13 +1239,20 @@
           };
 
           for (let s = 0; s < 16; s++) {
-            placeStackAt((stacks && stacks[s]) || [], this.spaceCoords[s]);
+            placeStackAt((stacks && stacks[s]) || [], this.spaceCoords[s], 0);
           }
           if (Array.isArray(finishRunoff)) {
-            finishRunoff.forEach((stack, fIdx) => placeStackAt(stack, this.finishCoords[fIdx]));
+            finishRunoff.forEach((stack, fIdx) => {
+              const underCount = (stacks && stacks[fIdx]) ? stacks[fIdx].length : 0;
+              placeStackAt(stack, this.finishCoords[fIdx], underCount);
+            });
           }
           if (Array.isArray(crazyRunoff)) {
-            crazyRunoff.forEach((stack, cIdx) => placeStackAt(stack, this.crazyFinishCoords[cIdx]));
+            crazyRunoff.forEach((stack, cIdx) => {
+              const spIdx = 15 - cIdx;
+              const underCount = (stacks && stacks[spIdx]) ? stacks[spIdx].length : 0;
+              placeStackAt(stack, this.crazyFinishCoords[cIdx], underCount);
+            });
           }
           // Hide any camel not yet placed on the track (e.g. during opening setup or history scrub)
           Object.keys(this.camelMeshes).forEach((id) => {
@@ -1208,46 +1274,76 @@
             if (!sp) return;
             const isOasis = tile.type === 'oasis';
             const owner = (players || []).find((pl) => pl.id === tile.playerId);
-            const ownerColor = owner ? CHAR_STYLES[(owner.seat || 0) % CHAR_STYLES.length].hex : 0xfbbf24;
+            const ownerStyle = owner ? CHAR_STYLES[((owner.seat != null ? owner.seat : owner.index) || 0) % CHAR_STYLES.length] : CHAR_STYLES[0];
+            const ownerColor = ownerStyle.hex;
+            const ownerName = owner ? owner.name : 'Player';
+            const clickData = { clickKind: 'desertTile', spaceIdx: s, ownerId: tile.playerId, tileType: tile.type };
 
             const group = new THREE.Group();
+            group.userData = clickData;
             const plate = new THREE.Mesh(
-              new THREE.CylinderGeometry(0.82, 0.88, 0.14, 18),
+              new THREE.CylinderGeometry(0.86, 0.92, 0.16, 20),
               new THREE.MeshStandardMaterial({
                 color: isOasis ? 0x10b981 : 0xe11d48,
-                emissive: isOasis ? 0x064e3b : 0x4c0519,
-                roughness: 0.35
+                emissive: isOasis ? 0x065f46 : 0x881337,
+                emissiveIntensity: 0.45,
+                roughness: 0.32
               })
             );
-            plate.position.y = 0.24;
+            plate.position.y = 0.25;
+            plate.userData = clickData;
             group.add(plate);
 
-            // Owner colour ring around tile so everyone knows whose Oasis/Mirage it is
+            // Bold owner-colour rim around the tile so ownership is unmistakable
             const ring = new THREE.Mesh(
-              new THREE.TorusGeometry(0.84, 0.06, 8, 24),
-              new THREE.MeshStandardMaterial({ color: ownerColor, roughness: 0.4 })
+              new THREE.TorusGeometry(0.89, 0.085, 10, 28),
+              new THREE.MeshStandardMaterial({ color: ownerColor, emissive: ownerColor, emissiveIntensity: 0.28, roughness: 0.35 })
             );
             ring.rotation.x = Math.PI / 2;
-            ring.position.y = 0.29;
+            ring.position.y = 0.31;
+            ring.userData = clickData;
             group.add(ring);
 
-            // Crisp +1 or -1 icon badge on top of the disc
+            // Crisp Cheer (+1) or Boo (-1) face on top of the disc
             const c = document.createElement('canvas');
-            c.width = 96; c.height = 96;
+            c.width = 160; c.height = 160;
             const ctx = c.getContext('2d');
-            ctx.fillStyle = isOasis ? '#10b981' : '#e11d48';
-            ctx.beginPath(); ctx.arc(48, 48, 46, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = isOasis ? '#059669' : '#e11d48';
+            ctx.beginPath(); ctx.arc(80, 80, 76, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = ownerStyle.color;
+            ctx.lineWidth = 8;
+            ctx.stroke();
             ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 44px Inter, sans-serif';
+            ctx.font = 'bold 46px Inter, sans-serif';
             ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-            ctx.fillText(isOasis ? '+1' : '−1', 48, 50);
+            ctx.fillText(isOasis ? '+1' : '−1', 80, 62);
+            ctx.font = '800 26px Inter, sans-serif';
+            ctx.fillStyle = isOasis ? '#d1fae5' : '#ffe4e6';
+            ctx.fillText(isOasis ? 'CHEER' : 'BOO', 80, 114);
             const top = new THREE.Mesh(
-              new THREE.CircleGeometry(0.68, 20),
+              new THREE.CircleGeometry(0.75, 24),
               new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c) })
             );
             top.rotation.x = -Math.PI / 2;
-            top.position.y = 0.32;
+            top.position.y = 0.34;
+            top.userData = clickData;
             group.add(top);
+
+            // Raised spectator signpost + clear billboard badge showing Owner + CHEER/BOO
+            const outX = Math.cos(sp.angle) * 0.72;
+            const outZ = Math.sin(sp.angle) * 0.72;
+            const post = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.055, 0.065, 1.15, 8),
+              new THREE.MeshStandardMaterial({ color: ownerColor, roughness: 0.45 })
+            );
+            post.position.set(outX, 0.85, outZ);
+            post.userData = clickData;
+            group.add(post);
+
+            const sign = makeDesertTileSignSprite(ownerName, ownerStyle.icon, ownerStyle.color, isOasis);
+            sign.position.set(outX, 1.72, outZ);
+            sign.userData = clickData;
+            group.add(sign);
 
             group.position.set(sp.x, 0, sp.z);
             this.scene.add(group);
@@ -1255,18 +1351,55 @@
           });
         },
 
+        spawnFloatingBadge(posVec, text, bgCss, borderCss, textCss = '#ffffff', { scaleMul = 1.0, riseH = 1.85, dur = 1.55 } = {}) {
+          if (!this.ready || document.hidden) return;
+          const sprite = makePointsBadgeSprite(text, bgCss, borderCss, textCss, scaleMul);
+          sprite.position.copy(posVec);
+          this.scene.add(sprite);
+          this.floatingBadges.push({ sprite, baseY: posVec.y, riseH, t: 0, dur });
+        },
+
+        cancellablePause(ms, gen = this.animGen) {
+          if (gen !== this.animGen) return Promise.resolve(false);
+          return new Promise((resolve) => {
+            const entry = {
+              id: null,
+              resolve: (ok) => {
+                const idx = this.pauseTimers.indexOf(entry);
+                if (idx !== -1) this.pauseTimers.splice(idx, 1);
+                resolve(ok);
+              }
+            };
+            entry.id = setTimeout(() => entry.resolve(gen === this.animGen), ms);
+            this.pauseTimers.push(entry);
+          });
+        },
+
         clearFlights() {
           if (!this.ready) return;
+          this.animGen = (this.animGen || 0) + 1;
+          this.pyramidShakeT = 0;
+          while (this.pauseTimers && this.pauseTimers.length) {
+            const pt = this.pauseTimers.pop();
+            clearTimeout(pt.id);
+            pt.resolve(false);
+          }
           while (this.flights.length) {
             const f = this.flights.pop();
             this.scene.remove(f.mesh);
             if (f.resolve) f.resolve();
+          }
+          while (this.pulseRings.length) {
+            this.scene.remove(this.pulseRings.pop().mesh);
           }
           while (this.scoringMeshes.length) {
             this.scene.remove(this.scoringMeshes.pop());
           }
           while (this.particles.length) {
             this.scene.remove(this.particles.pop().mesh);
+          }
+          while (this.floatingBadges && this.floatingBadges.length) {
+            this.scene.remove(this.floatingBadges.pop().sprite);
           }
           // Ensure no player figurine was left hidden if a scoring spotlight was interrupted
           Object.values(this.playerStations).forEach((st) => {
@@ -1362,6 +1495,7 @@
 
         animatePyramidRoll({ playerSeat, dieColorHex, steps, slotIdx }) {
           if (!this.ready) return Promise.resolve();
+          const gen = this.animGen;
           this.pyramidShakeT = 0.42;
 
           // 1) Pyramid ticket flies from board ticket stack to the acting player's 3D tray
@@ -1391,6 +1525,7 @@
             targetSlot,
             { arcH: 2.0, dur: 0.48, spin: true, removeOnEnd: false }
           ).then(() => {
+            if (gen !== this.animGen) return;
             dieMesh.rotation.set(0, 0, 0);
             this.rolledDiceMeshes.push(dieMesh);
           });
@@ -1402,6 +1537,7 @@
          * and hop the camel onto the track from the start/finish gate to its rolled space! */
         animateCamelPlacement({ camelId, isCrazy, steps, spaceIdx, heightIdx, dieColorHex, slotIdx }) {
           if (!this.ready) return Promise.resolve();
+          const gen = this.animGen;
           const mesh = this.camelMeshes[camelId];
           const def = CAMEL_DEFS.find((c) => c.id === camelId);
           if (!mesh) return Promise.resolve();
@@ -1422,6 +1558,7 @@
             targetSlot,
             { arcH: 1.7, dur: 0.32, spin: true, removeOnEnd: false }
           ).then(() => {
+            if (gen !== this.animGen) return;
             dieMesh.rotation.set(0, 0, 0);
             this.rolledDiceMeshes.push(dieMesh);
           });
@@ -1434,6 +1571,7 @@
           const entryPoint = {
             x: Math.cos(entryAngle) * radius,
             z: Math.sin(entryAngle) * radius,
+            angle: entryAngle,
             heading: -entryAngle
           };
 
@@ -1461,10 +1599,12 @@
           mesh.position.set(entryPoint.x, 0.22, entryPoint.z);
           mesh.rotation.y = entryPoint.heading + (isCrazy ? Math.PI : 0);
 
+          const waypointY = this.computeWaypointHeights([camelId], path, 0.22, target.y);
           const pCamel = new Promise((resolve) => {
             this.camelAnim = {
               movingGroup: [camelId],
               path,
+              waypointY,
               landUnder: false,
               tileHit: null,
               tileTriggered: false,
@@ -1472,15 +1612,36 @@
               segIdx: 0,
               segT: 0,
               pauseT: 0,
-              segDur: 0.20,
+              segDur: 0.22,
               resolve: () => {
-                this.spawnPulseRing(spaceIdx, def ? def.hex : 0xfbbf24);
+                if (gen === this.animGen) this.spawnPulseRing(spaceIdx, def ? def.hex : 0xfbbf24);
                 resolve();
               }
             };
           });
 
           return Promise.all([pDie, pCamel]);
+        },
+
+        /* Compute resting Y height at each waypoint so jumping camels hop cleanly ON TOP OF
+         * any camels occupying intermediate or destination spaces (never clipping through or swerving aside). */
+        computeWaypointHeights(movingGroup, path, startY, finalY) {
+          const movingSet = new Set(movingGroup || []);
+          return path.map((entry, idx) => {
+            if (idx === 0) return startY;
+            if (idx === path.length - 1) return finalY;
+            const sp = this.coordForSpace(entry);
+            if (!sp) return 0.22;
+            let otherCount = 0;
+            Object.keys(this.camelMeshes).forEach((cid) => {
+              if (movingSet.has(cid)) return;
+              const m = this.camelMeshes[cid];
+              const t = this.camelTargets[cid];
+              if (!m || !m.visible || !t) return;
+              if (Math.hypot(t.x - sp.x, t.z - sp.z) < 0.35) otherCount += 1;
+            });
+            return 0.22 + otherCount * 0.96;
+          });
         },
 
         /* Full space-by-space stacked camel animation — including 1-step mirage
@@ -1490,10 +1651,16 @@
           if (!this.ready || !movingGroup || !movingGroup.length || !path || path.length < 2 || document.hidden) {
             return Promise.resolve();
           }
+          const bottomMesh = this.camelMeshes[movingGroup[0]];
+          const startY = bottomMesh ? bottomMesh.position.y : 0.22;
+          const baseTarget = this.camelTargets[movingGroup[0]];
+          const finalY = baseTarget ? baseTarget.y : 0.22;
+          const waypointY = this.computeWaypointHeights(movingGroup, path, startY, finalY);
           return new Promise((resolve) => {
             this.camelAnim = {
               movingGroup: [...movingGroup],
               path: [...path],
+              waypointY,
               landUnder: !!landUnder,
               tileHit: tileHit || null,
               tileTriggered: false,
@@ -1521,19 +1688,38 @@
           return this.spawnFlight(card, stack.worldPos, st.cardWorld, { arcH: 3.2, dur: 0.50, spin: true });
         },
 
-        animateDesertTile({ playerSeat, spaceIdx, tileType }) {
+        animateDesertTile({ playerSeat, spaceIdx, fromSpaceIdx = null, tileType }) {
           if (!this.ready) return Promise.resolve();
+          const gen = this.animGen;
           const st = this.playerStations[playerSeat];
           const sp = this.spaceCoords[spaceIdx];
           if (!sp) return Promise.resolve();
-          const from = st ? st.tileWorld : new THREE.Vector3(0, 3, 0);
+          const prevSp = fromSpaceIdx != null ? this.spaceCoords[fromSpaceIdx] : null;
+          const from = prevSp
+            ? new THREE.Vector3(prevSp.x, 0.35, prevSp.z)
+            : (st ? st.tileWorld : new THREE.Vector3(0, 3, 0));
           const to = new THREE.Vector3(sp.x, 0.28, sp.z);
-          const disc = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.62, 0.66, 0.12, 16),
-            new THREE.MeshStandardMaterial({ color: tileType === 'oasis' ? 0x10b981 : 0xe11d48, roughness: 0.4 })
+          const isOasis = tileType === 'oasis';
+          const style = CHAR_STYLES[((playerSeat || 0) % CHAR_STYLES.length + CHAR_STYLES.length) % CHAR_STYLES.length];
+          const disc = new THREE.Group();
+          const body = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.76, 0.82, 0.14, 18),
+            new THREE.MeshStandardMaterial({ color: isOasis ? 0x10b981 : 0xe11d48, roughness: 0.35 })
           );
-          return this.spawnFlight(disc, from, to, { arcH: 2.5, dur: 0.42, spin: false }).then(() => {
-            this.spawnPulseRing(spaceIdx, tileType === 'oasis' ? 0x10b981 : 0xf43f5e);
+          const rim = new THREE.Mesh(
+            new THREE.TorusGeometry(0.80, 0.075, 8, 24),
+            new THREE.MeshStandardMaterial({ color: style.hex, roughness: 0.4 })
+          );
+          rim.rotation.x = Math.PI / 2;
+          rim.position.y = 0.04;
+          disc.add(body, rim);
+          const isFlip = fromSpaceIdx != null && fromSpaceIdx === spaceIdx;
+          return this.spawnFlight(disc, from, to, {
+            arcH: isFlip ? 2.1 : 2.6,
+            dur: isFlip ? 0.36 : 0.44,
+            spin: isFlip || fromSpaceIdx != null
+          }).then(() => {
+            if (gen === this.animGen) this.spawnPulseRing(spaceIdx, isOasis ? 0x10b981 : 0xf43f5e);
           });
         },
 
@@ -1601,6 +1787,7 @@
         /* 3D crumbling chocolate-chip cookie animation for negative scores! */
         async spawnCrumblingCookie(origin) {
           if (!this.ready || document.hidden) return;
+          const gen = this.animGen;
           // Show whole chocolate-chip cookie briefly, wobble/crack, then shatter into tumbling crumbs!
           const cookieGroup = new THREE.Group();
           const doughMat = new THREE.MeshStandardMaterial({ color: 0xc68642, roughness: 0.85 });
@@ -1624,7 +1811,7 @@
           await new Promise((resolve) => {
             const step = () => {
               const dt = (performance.now() - t0) / 220;
-              if (dt >= 1 || !this.ready) { resolve(); return; }
+              if (dt >= 1 || !this.ready || gen !== this.animGen) { resolve(); return; }
               cookieGroup.position.x = origin.x + Math.sin(dt * 36) * 0.12;
               cookieGroup.rotation.z = Math.sin(dt * 28) * 0.22;
               requestAnimationFrame(step);
@@ -1636,6 +1823,7 @@
           this.scene.remove(cookieGroup);
           const sIdx = this.scoringMeshes.indexOf(cookieGroup);
           if (sIdx !== -1) this.scoringMeshes.splice(sIdx, 1);
+          if (gen !== this.animGen || !this.ready) return;
 
           const crumbGeo = new THREE.DodecahedronGeometry(0.18, 0);
           const chipGeo = new THREE.DodecahedronGeometry(0.10, 0);
@@ -1675,20 +1863,34 @@
          * 3) Player floats BACK to their seat FIRST (updating coins & leaderboard +/-!)
          * 4) Used pieces fly BACK to their homes (tickets -> board, leg bets -> piles, desert tile -> tray)
          * 5) Next player! */
-        async animateLegScoringBreakdown(breakdown, players, { onPlayerStart, onPlayerLanded, playPositive, playNegative } = {}) {
+        async animateLegScoringBreakdown(breakdown, players, { onPlayerStart, onPlayerLanded, onPieceReturned, playPositive, playNegative } = {}) {
+          const gen = this.animGen;
           if (!this.ready || !breakdown || !breakdown.length || document.hidden) {
             for (const b of (breakdown || [])) {
               if (onPlayerStart) onPlayerStart(b);
               if (onPlayerLanded) onPlayerLanded(b);
+              if (onPieceReturned) {
+                const tItem = (b.items || []).find((it) => it.kind === 'ticket');
+                if (tItem && tItem.count > 0) {
+                  for (let k = 0; k < tItem.count; k++) onPieceReturned({ kind: 'ticket', count: 1, playerId: b.playerId });
+                }
+                (b.items || []).filter((it) => it.kind === 'legBet').forEach((bet) => {
+                  onPieceReturned({ kind: 'legBet', camelId: bet.camelId, value: bet.value, playerId: b.playerId });
+                });
+                if (b.desertTile && b.desertTile.spaceIdx != null) {
+                  onPieceReturned({ kind: 'desertTile', playerId: b.playerId, spaceIdx: b.desertTile.spaceIdx });
+                }
+              }
             }
             return;
           }
 
-          const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+          const pause = (ms) => this.cancellablePause(ms, gen);
           const pyramidSpot = new THREE.Vector3(0, 4.15, 0);
           const bank = new THREE.Vector3(0, 2.4, 0);
 
           for (const b of breakdown) {
+            if (gen !== this.animGen) return;
             const pl = (players || []).find((p) => p.id === b.playerId);
             const seat = b.seat != null ? b.seat : (pl ? (pl.seat != null ? pl.seat : pl.index) : 0);
             const st = this.playerStations[seat];
@@ -1712,13 +1914,25 @@
 
             const ticketItem = (b.items || []).find((it) => it.kind === 'ticket');
             if (ticketItem && ticketItem.count > 0) {
-              const mesh = new THREE.Mesh(
-                new THREE.BoxGeometry(1.05, 0.12, 0.74),
-                new THREE.MeshStandardMaterial({ map: makeCardTexture('#f59e0b', `🎟×${ticketItem.count}`, 'TICKET'), roughness: 0.35 })
-              );
-              mesh.castShadow = true;
+              const ticketGroup = new THREE.Group();
+              const topTex = makeCardTexture('#f59e0b', ticketItem.count > 1 ? `🎟×${ticketItem.count}` : '🎟', 'TICKET');
+              const subTex = makeCardTexture('#fbbf24', '🎟', '+1💰');
+              for (let ti = 0; ti < ticketItem.count; ti++) {
+                const isTop = ti === ticketItem.count - 1;
+                const tm = new THREE.Mesh(
+                  new THREE.BoxGeometry(1.02, 0.085, 0.72),
+                  new THREE.MeshStandardMaterial({ map: isTop ? topTex : subTex, roughness: 0.35 })
+                );
+                tm.position.set((ti - (ticketItem.count - 1) / 2) * 0.025, ti * 0.095, (ti - (ticketItem.count - 1) / 2) * 0.02);
+                tm.rotation.y = (ti - (ticketItem.count - 1) / 2) * 0.06;
+                tm.castShadow = true;
+                ticketGroup.add(tm);
+              }
               entryPieces.push({
-                mesh,
+                kind: 'ticket',
+                count: ticketItem.count,
+                playerId: b.playerId,
+                mesh: ticketGroup,
                 delta: ticketItem.delta,
                 startPos: st.ticketWorld.clone().add(new THREE.Vector3(0, 0.3, 0)),
                 homePos: this.ticketOrigin.clone(),
@@ -1729,7 +1943,11 @@
               });
             }
 
-            (b.items || []).filter((it) => it.kind === 'legBet').forEach((bet) => {
+            (b.items || [])
+              .filter((it) => it.kind === 'legBet')
+              .slice()
+              .sort((a, c) => (a.value || 0) - (c.value || 0))
+              .forEach((bet) => {
               const def = CAMEL_DEFS.find((c) => c.id === bet.camelId) || CAMEL_DEFS[0];
               const stackSlot = this.legStackMeshes[bet.camelId];
               const mesh = new THREE.Mesh(
@@ -1739,6 +1957,10 @@
               mesh.castShadow = true;
               const positive = bet.delta >= 0;
               entryPieces.push({
+                kind: 'legBet',
+                camelId: bet.camelId,
+                value: bet.value,
+                playerId: b.playerId,
                 mesh,
                 delta: bet.delta,
                 startPos: st.cardWorld.clone().add(new THREE.Vector3(0, 0.3, 0)),
@@ -1764,11 +1986,14 @@
                 );
                 mesh.castShadow = true;
                 entryPieces.push({
+                  kind: 'desertTile',
+                  spaceIdx: b.desertTile.spaceIdx,
+                  playerId: b.playerId,
                   mesh,
                   delta: 0,
                   startPos: new THREE.Vector3(sp.x, 0.45, sp.z),
                   homePos: st.tileWorld.clone().add(new THREE.Vector3(0, 0.2, 0)),
-                  badgeText: isOasis ? '↩ Oasis' : '↩ Mirage',
+                  badgeText: isOasis ? '↩ Cheer' : '↩ Boo',
                   badgeBg: '#1e3a8a',
                   badgeBorder: '#38bdf8',
                   badgeColor: '#e0f2fe'
@@ -1819,6 +2044,7 @@
               });
             });
             await Promise.all([figUp, ...piecesUp]);
+            if (gen !== this.animGen) return;
 
             // BEAT 2: Show floating +/- score badges + CONFETTI (positive) / CRUMBLING COOKIE (negative)!
             const activeBadges = [];
@@ -1867,6 +2093,7 @@
             }
 
             await Promise.all([...fxJobs, pause(1350)]);
+            if (gen !== this.animGen) return;
 
             // Clear badges before player floats back
             activeBadges.forEach((sp) => {
@@ -1882,21 +2109,79 @@
             await this.spawnFlight(spotlightFig, pyramidSpot, seatOrigin, {
               arcH: 1.8, dur: 0.40, spin: false, removeOnEnd: true
             });
+            if (gen !== this.animGen) return;
             if (st.figure) st.figure.visible = true;
             if (hadHostCrown) st.hostCrown.visible = true;
 
             // Update this player's coins & animate leaderboard rank fly-out/fly-in RIGHT as they land!
             if (onPlayerLanded) onPlayerLanded(b);
 
-            // BEAT 4: AFTER the player has returned, their used pieces fly BACK to their homes!
-            await Promise.all(entryPieces.map((ep) => {
-              const idx = this.scoringMeshes.indexOf(ep.mesh);
-              if (idx !== -1) this.scoringMeshes.splice(idx, 1);
-              this.scene.remove(ep.mesh);
-              return this.spawnFlight(ep.mesh, ep.hoverPos, ep.homePos, {
-                arcH: 2.0, dur: 0.48, spin: true, removeOnEnd: true
-              });
-            }));
+            // BEAT 4: AFTER the player has returned, fly each piece BACK ONE BY ONE so each pile visibly builds up!
+            for (const ep of entryPieces) {
+              if (gen !== this.animGen) return;
+
+              if (ep.kind === 'ticket') {
+                const count = Math.max(1, ep.count || 1);
+                const ticketTex = makeCardTexture('#fbbf24', '🎟', '+1💰');
+                for (let k = 0; k < count; k++) {
+                  if (gen !== this.animGen) return;
+                  // Peel one ticket off the hovering stack at a time!
+                  let launchPos = ep.hoverPos.clone();
+                  if (ep.mesh && ep.mesh.children && ep.mesh.children.length) {
+                    ep.mesh.updateMatrixWorld(true);
+                    const topChild = ep.mesh.children[ep.mesh.children.length - 1];
+                    topChild.getWorldPosition(launchPos);
+                    ep.mesh.remove(topChild);
+                  }
+                  if (k === count - 1) {
+                    const idx = this.scoringMeshes.indexOf(ep.mesh);
+                    if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+                    this.scene.remove(ep.mesh);
+                  }
+                  const visCount = this.ticketStack ? this.ticketStack.children.filter((c) => c.visible).length : 0;
+                  const landPos = new THREE.Vector3(
+                    -2.3 + (visCount - 2) * 0.015,
+                    0.17 + visCount * 0.075,
+                    2.35 + (visCount - 2) * 0.012
+                  );
+                  const oneTicket = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.78, 0.07, 0.56),
+                    new THREE.MeshStandardMaterial({ map: ticketTex, roughness: 0.45, metalness: 0.15 })
+                  );
+                  oneTicket.castShadow = true;
+                  await this.spawnFlight(oneTicket, launchPos, landPos, {
+                    arcH: 1.85, dur: 0.30, spin: true, removeOnEnd: true
+                  });
+                  if (gen !== this.animGen) return;
+                  if (onPieceReturned) onPieceReturned({ kind: 'ticket', count: 1, playerId: ep.playerId });
+                  if (k < count - 1) await pause(75);
+                }
+              } else if (ep.kind === 'legBet') {
+                const idx = this.scoringMeshes.indexOf(ep.mesh);
+                if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+                this.scene.remove(ep.mesh);
+                const slot = this.legStackMeshes[ep.camelId];
+                const curCount = slot ? slot.cardsGroup.children.length : 0;
+                const landPos = slot
+                  ? new THREE.Vector3(slot.worldPos.x, 0.15 + curCount * 0.065, slot.worldPos.z)
+                  : ep.homePos;
+                await this.spawnFlight(ep.mesh, ep.hoverPos, landPos, {
+                  arcH: 1.95, dur: 0.34, spin: true, removeOnEnd: true
+                });
+                if (gen !== this.animGen) return;
+                if (onPieceReturned) onPieceReturned(ep);
+              } else {
+                const idx = this.scoringMeshes.indexOf(ep.mesh);
+                if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+                this.scene.remove(ep.mesh);
+                await this.spawnFlight(ep.mesh, ep.hoverPos, ep.homePos, {
+                  arcH: 1.9, dur: 0.34, spin: false, removeOnEnd: true
+                });
+                if (gen !== this.animGen) return;
+                if (onPieceReturned) onPieceReturned(ep);
+              }
+              await pause(75);
+            }
 
             await pause(160);
           }
@@ -1908,25 +2193,29 @@
          * 3) Player floats BACK to their seat FIRST (updating coins & leaderboard +/-!)
          * 4) Finish card flies BACK home to the player's side tray
          * 5) Next finish bet card! */
-        async animateFinalScoringBreakdown(breakdown, players, { onCardStart, onCardLanded, playPositive, playNegative } = {}) {
+        async animateFinalScoringBreakdown(breakdown, players, { onCardStart, onCardLanded, onCardReturned, playPositive, playNegative } = {}) {
+          const gen = this.animGen;
           if (!this.ready || !breakdown || !breakdown.length || document.hidden) {
             for (const b of (breakdown || [])) {
               if (onCardStart) onCardStart(b);
               if (onCardLanded) onCardLanded(b);
+              if (onCardReturned) onCardReturned(b);
             }
             return;
           }
 
-          const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+          const pause = (ms) => this.cancellablePause(ms, gen);
           const pyramidSpot = new THREE.Vector3(0, 4.15, 0);
 
           for (const b of breakdown) {
+            if (gen !== this.animGen) return;
             const pl = (players || []).find((p) => p.id === b.playerId);
             const seat = b.seat != null ? b.seat : (pl ? (pl.seat != null ? pl.seat : pl.index) : 0);
             const st = this.playerStations[seat];
             if (!st) {
               if (onCardStart) onCardStart(b);
               if (onCardLanded) onCardLanded(b);
+              if (onCardReturned) onCardReturned(b);
               continue;
             }
 
@@ -1975,6 +2264,7 @@
               cardMesh.rotation.set(0.45, faceCamYaw, 0);
             });
             await Promise.all([figUp, cardUp]);
+            if (gen !== this.animGen) return;
 
             // BEAT 2: Show badges + Confetti (hit) / Crumbling Cookie (miss) + pause!
             const positive = b.delta >= 0;
@@ -2010,6 +2300,7 @@
               fxJobs.push(this.spawnCrumblingCookie(hoverCardPos.clone().add(new THREE.Vector3(0, -0.45, 0))));
             }
             await Promise.all([...fxJobs, pause(1350)]);
+            if (gen !== this.animGen) return;
 
             // Clear badges
             [cardBadge, nameBadge].forEach((sp) => {
@@ -2025,19 +2316,25 @@
             await this.spawnFlight(spotlightFig, pyramidSpot, seatOrigin, {
               arcH: 1.8, dur: 0.40, spin: false, removeOnEnd: true
             });
+            if (gen !== this.animGen) return;
             if (st.figure) st.figure.visible = true;
             if (hadHostCrown) st.hostCrown.visible = true;
 
             // Update this player's coins & trigger leaderboard +/- fly-out!
             if (onCardLanded) onCardLanded(b);
 
-            // BEAT 4: Finish card flies BACK home to the player's side tray!
+            // BEAT 4: Finish card flies BACK home onto the top of the player's finish-card pile!
             const cIdx = this.scoringMeshes.indexOf(cardMesh);
             if (cIdx !== -1) this.scoringMeshes.splice(cIdx, 1);
             this.scene.remove(cardMesh);
-            await this.spawnFlight(cardMesh, hoverCardPos, st.cardWorld.clone(), {
-              arcH: 2.0, dur: 0.46, spin: true, removeOnEnd: true
+            const curCards = pl ? Math.max(0, pl.raceCardsLeft || 0) : 0;
+            st.group.updateMatrixWorld(true);
+            const finishPileTop = new THREE.Vector3(-0.32, 0.14 + curCards * 0.04, 2.05 - 0.36).applyMatrix4(st.group.matrixWorld);
+            await this.spawnFlight(cardMesh, hoverCardPos, finishPileTop, {
+              arcH: 2.0, dur: 0.42, spin: true, removeOnEnd: true
             });
+            if (gen !== this.animGen) return;
+            if (onCardReturned) onCardReturned(b);
 
             await pause(160);
           }
@@ -2097,7 +2394,7 @@
             return null;
           }
 
-          // Otherwise check pyramid + ticket stack + 5 leg betting stacks
+          // Otherwise check pyramid + ticket stack + 5 leg betting stacks + placed Cheer/Boo tiles
           const targets = [
             ...this.pyramidGroup.children,
             ...this.ticketStack.children
@@ -2105,10 +2402,13 @@
           Object.values(this.legStackMeshes).forEach((slot) => {
             targets.push(...slot.cardsGroup.children);
           });
+          Object.values(this.tileMeshes).forEach((grp) => {
+            targets.push(...grp.children);
+          });
           const hits = this.raycaster.intersectObjects(targets, false);
           if (hits.length) {
             const u = hits[0].object.userData;
-            if (u && u.clickKind) return { kind: u.clickKind, camelId: u.camelId, spaceIdx: u.spaceIdx };
+            if (u && u.clickKind) return { kind: u.clickKind, camelId: u.camelId, spaceIdx: u.spaceIdx, ownerId: u.ownerId, tileType: u.tileType };
           }
           return null;
         },
@@ -2225,37 +2525,106 @@
             this.updateCameraPos();
           }
 
-          // Random gusty desert wind simulation + natural palm trunk & frond sway
+          // Random-timing, random-direction desert wind gusts: all palms bend together in the gust direction
           if (timeSec >= this.wind.nextGustAt) {
-            this.wind.nextGustAt = timeSec + 2.2 + Math.random() * 4.2;
-            // Randomly cycle between calm breeze (0.15), moderate wind (0.5), and strong gust (1.15)
-            const r = Math.random();
-            this.wind.target = r < 0.3 ? (0.12 + Math.random() * 0.18) : (r < 0.72 ? (0.38 + Math.random() * 0.32) : (0.78 + Math.random() * 0.45));
-            this.wind.dirTarget = this.wind.dir + (Math.random() - 0.5) * 1.4;
+            const gustAngle = Math.random() * Math.PI * 2;
+            this.wind.targetDirX = Math.cos(gustAngle);
+            this.wind.targetDirZ = Math.sin(gustAngle);
+            this.wind.gustStart = timeSec;
+            this.wind.gustDur = 3.4 + Math.random() * 4.0;
+            this.wind.gustPeak = 0.80 + Math.random() * 0.70;
+            // Random calm pause before the next gust arrives from a fresh random direction
+            this.wind.nextGustAt = timeSec + this.wind.gustDur + 1.2 + Math.random() * 4.5;
           }
-          this.wind.strength += (this.wind.target - this.wind.strength) * Math.min(1, dt * 1.4);
-          this.wind.dir += (this.wind.dirTarget - this.wind.dir) * Math.min(1, dt * 0.5);
-          const wx = Math.cos(this.wind.dir);
-          const wz = Math.sin(this.wind.dir);
+
+          // Smoothly rotate wind vector toward this gust's direction quickly so all palms align cleanly
+          const dirLerp = Math.min(1, dt * 3.4);
+          this.wind.dirX += (this.wind.targetDirX - this.wind.dirX) * dirLerp;
+          this.wind.dirZ += (this.wind.targetDirZ - this.wind.dirZ) * dirLerp;
+          const dirLen = Math.hypot(this.wind.dirX, this.wind.dirZ) || 1;
+          this.wind.dirX /= dirLen;
+          this.wind.dirZ /= dirLen;
+          const wx = this.wind.dirX;
+          const wz = this.wind.dirZ;
+
+          const gustEnvelopeAt = (tEval) => {
+            const u = (tEval - this.wind.gustStart) / this.wind.gustDur;
+            if (u <= 0 || u >= 1) return 0.09;
+            // Smooth asymmetric swell: leans into the gust then relaxes gently back upright
+            const shaped = Math.pow(Math.sin(Math.pow(u, 0.72) * Math.PI), 1.25);
+            return 0.09 + this.wind.gustPeak * shaped;
+          };
+          this.wind.strength = gustEnvelopeAt(timeSec);
 
           this.palms.forEach((p) => {
-            const gustWave = this.wind.strength * (0.75 + 0.25 * Math.sin(timeSec * 1.7 + p.phase)) * (p.swayAmp || 1);
-            if (p.trunkPivot) {
-              p.trunkPivot.rotation.z = -wx * gustWave * 0.085 + Math.sin(timeSec * 1.1 + p.phase) * 0.015;
-              p.trunkPivot.rotation.x = wz * gustWave * 0.085 + Math.cos(timeSec * 0.95 + p.phase) * 0.015;
+            // Subtle spatial propagation delay so gusts sweep cohesively across the oasis in the same direction
+            const travelDelay = ((p.x || 0) * wx + (p.z || 0) * wz) * 0.014;
+            const localGust = gustEnvelopeAt(timeSec - travelDelay);
+            // Very slow gentle ambient breath (fixed low frequency — never speeds up with wind!)
+            const breath = Math.sin(timeSec * 0.75 + p.phase) * 0.03;
+            const bend = Math.max(0, localGust * (p.swayAmp || 1) + breath);
+
+            if (p.trunkJoints && p.trunkJoints.length) {
+              const perJoint = bend * 0.082;
+              for (let s = 0; s < p.trunkJoints.length; s++) {
+                const tj = p.trunkJoints[s];
+                tj.joint.rotation.z = tj.baseRotZ - wx * perJoint * tj.weight;
+                tj.joint.rotation.x = tj.baseRotX + wz * perJoint * tj.weight;
+              }
             }
+
             if (p.fronds && p.fronds.length) {
               p.fronds.forEach((fe) => {
-                // Alignment of this frond with the wind direction determines dip vs lift + flutter
-                const align = Math.cos(fe.yaw - this.wind.dir);
-                const flutter = Math.sin(timeSec * (3.6 + this.wind.strength * 3.8) + fe.phase) * (0.045 + this.wind.strength * 0.11);
-                const gustBend = align * gustWave * 0.22;
-                fe.frond.rotation.x = fe.basePitch + (gustBend + flutter) * fe.flex;
-                fe.frond.rotation.z = Math.sin(fe.yaw - this.wind.dir) * gustWave * 0.14 * fe.flex
-                  + Math.cos(timeSec * 2.9 + fe.phase) * (0.02 + this.wind.strength * 0.05);
+                const g = bend * fe.flex;
+                // Decompose world wind (wx, wz) into frond's resting local axes (+Z outward, +X right)
+                const sin0 = Math.sin(fe.yaw);
+                const cos0 = Math.cos(fe.yaw);
+                const windAlong0 = wx * sin0 + wz * cos0;
+                const windSide0 = wx * cos0 - wz * sin0;
+
+                // Weathervane frond smoothly toward the downwind side + base pitch
+                const yawShift = Math.max(-1.05, Math.min(1.05, windSide0 * g * 0.48));
+                const curYaw = fe.yaw + yawShift;
+                fe.holder.rotation.y = curYaw;
+                fe.frond.rotation.x = fe.basePitch + windAlong0 * g * 0.25 + Math.sin(timeSec * 0.9 + fe.phase) * 0.02;
+
+                // Bend leaf vertices along the frond's length (stiff at stem, curving smoothly toward the tip)
+                const sC = Math.sin(curYaw);
+                const cC = Math.cos(curYaw);
+                const wAlong = wx * sC + wz * cC;
+                const wSide = wx * cC - wz * sC;
+
+                const posAttr = fe.geo.attributes.position;
+                const arr = posAttr.array;
+                const rest = fe.restPos;
+                const segs = fe.segs;
+                const len = fe.length;
+                for (let i = 0; i <= segs; i++) {
+                  const t = i / segs;
+                  const t2 = t * t;
+                  const dx = wSide * g * len * 0.42 * t2;
+                  const dyWind = wAlong >= 0
+                    ? -wAlong * g * len * 0.28 * t2
+                    : (-wAlong) * g * len * 0.30 * t2;
+                  const dzWind = wAlong >= 0
+                    ? wAlong * g * len * 0.08 * t2
+                    : wAlong * g * len * 0.44 * t2;
+                  // Subtle constant-speed slow tip breath (no fast shake)
+                  const slowRipple = Math.sin(timeSec * 1.05 + fe.phase - t * 1.1) * 0.04 * t2;
+                  const edgeRoll = wSide * g * 0.14 * t;
+
+                  const baseIdx = i * 9;
+                  for (let v = 0; v < 3; v++) {
+                    const idx3 = baseIdx + v * 3;
+                    const rollY = v === 0 ? edgeRoll : (v === 2 ? -edgeRoll : 0);
+                    arr[idx3]     = rest[idx3]     + dx;
+                    arr[idx3 + 1] = rest[idx3 + 1] + dyWind + slowRipple + rollY;
+                    arr[idx3 + 2] = rest[idx3 + 2] + dzWind;
+                  }
+                }
+                posAttr.needsUpdate = true;
+                fe.geo.computeVertexNormals();
               });
-            } else if (p.crown) {
-              p.crown.rotation.z = Math.sin(timeSec * 1.4 + p.phase) * (0.06 + gustWave * 0.12);
             }
           });
 
@@ -2332,6 +2701,20 @@
             }
           }
 
+          // Rising transient floating callout badges (e.g. Cheer/Boo +1💰 on tile hit)
+          for (let i = this.floatingBadges.length - 1; i >= 0; i--) {
+            const fb = this.floatingBadges[i];
+            fb.t += dt;
+            const u = Math.min(1, fb.t / fb.dur);
+            const easeOut = 1 - Math.pow(1 - u, 2);
+            fb.sprite.position.y = fb.baseY + easeOut * fb.riseH;
+            fb.sprite.material.opacity = u < 0.68 ? 1 : Math.max(0, 1 - (u - 0.68) / 0.32);
+            if (u >= 1) {
+              this.scene.remove(fb.sprite);
+              this.floatingBadges.splice(i, 1);
+            }
+          }
+
           // 3D arc flights (tickets, dice, leg bet cards, finish cards, desert tiles, coins)
           for (let i = this.flights.length - 1; i >= 0; i--) {
             const f = this.flights[i];
@@ -2367,26 +2750,50 @@
               const fromSp = this.coordForSpace(fromEntry);
               const toSp = this.coordForSpace(toEntry);
               const isLastSeg = a.segIdx === a.path.length - 2;
-              // If sliding under on a mirage pullback, keep low while arriving; otherwise hop!
-              const hopH = (isLastSeg && a.landUnder) ? Math.sin(u * Math.PI) * 0.22 : Math.sin(u * Math.PI) * 0.85;
-              const x = THREE.MathUtils.lerp(fromSp.x, toSp.x, u);
-              const z = THREE.MathUtils.lerp(fromSp.z, toSp.z, u);
 
-              // Base height of bottom moving camel smoothly blends toward its final stacked height on the last segment
+              // Follow the circular track centerline smoothly (never cutting diagonally to the side!)
+              let x, z, curHeading;
+              if (fromSp.angle != null && toSp.angle != null) {
+                let dAngle = toSp.angle - fromSp.angle;
+                while (dAngle > Math.PI) dAngle -= Math.PI * 2;
+                while (dAngle < -Math.PI) dAngle += Math.PI * 2;
+                const curAngle = fromSp.angle + dAngle * u;
+                const rFrom = Math.hypot(fromSp.x, fromSp.z);
+                const rTo = Math.hypot(toSp.x, toSp.z);
+                const curR = THREE.MathUtils.lerp(rFrom, rTo, u);
+                x = Math.cos(curAngle) * curR;
+                z = Math.sin(curAngle) * curR;
+                curHeading = -curAngle;
+              } else {
+                x = THREE.MathUtils.lerp(fromSp.x, toSp.x, u);
+                z = THREE.MathUtils.lerp(fromSp.z, toSp.z, u);
+                curHeading = toSp.heading;
+              }
+
+              // Smoothly jump from this space's stack height ON TOP OF any camels on the next space!
               const baseTarget = this.camelTargets[a.movingGroup[0]];
               const finalBaseY = baseTarget ? baseTarget.y : 0.22;
-              const baseY = isLastSeg ? THREE.MathUtils.lerp(0.22, finalBaseY, u) : 0.22;
+              const yFrom = (a.waypointY && a.waypointY[a.segIdx] != null) ? a.waypointY[a.segIdx] : 0.22;
+              const yTo = (a.waypointY && a.waypointY[a.segIdx + 1] != null)
+                ? a.waypointY[a.segIdx + 1]
+                : (isLastSeg ? finalBaseY : 0.22);
+              const baseY = THREE.MathUtils.lerp(yFrom, yTo, u);
+              // If sliding under on a mirage pullback, keep low while arriving; otherwise vault cleanly over the camels in front!
+              const hopPeak = (isLastSeg && a.landUnder)
+                ? 0.22
+                : (0.95 + Math.abs(yTo - yFrom) * 0.22);
+              const hopH = Math.sin(u * Math.PI) * hopPeak;
 
               a.movingGroup.forEach((cid, hIdx) => {
                 const m = this.camelMeshes[cid];
                 if (!m) return;
                 const def = CAMEL_DEFS.find((d) => d.id === cid);
                 m.position.set(x, baseY + hIdx * 0.96 + hopH, z);
-                const targetRot = toSp.heading + (def && def.crazy ? Math.PI : 0);
+                const targetRot = curHeading + (def && def.crazy ? Math.PI : 0);
                 let diff = targetRot - m.rotation.y;
                 while (diff > Math.PI) diff -= Math.PI * 2;
                 while (diff < -Math.PI) diff += Math.PI * 2;
-                m.rotation.y += diff * 0.25;
+                m.rotation.y += diff * 0.32;
               });
 
               if (u >= 1) {
@@ -2394,17 +2801,28 @@
                 a.segT = 0;
                 if (this.onHop) this.onHop();
 
-                // Did we just step onto the Mirage / Oasis tile? Pause, flash, fly coin to owner!
+                // Did we just step onto a Cheer / Boo tile? Pause, play Cheer/Boo noise, flash, show +1💰 badge, fly coin to owner!
                 if (a.tileHit && !a.tileTriggered && a.path[a.segIdx] === a.tileHit.space) {
                   a.tileTriggered = true;
-                  a.pauseT = 0.26;
+                  a.pauseT = 0.34;
                   const isOasis = a.tileHit.type === 'oasis';
                   this.spawnPulseRing(a.tileHit.space, isOasis ? 0x10b981 : 0xf43f5e);
                   const owner = a.players.find((pl) => pl.id === a.tileHit.ownerId);
-                  if (owner) {
-                    const tsp = this.spaceCoords[a.tileHit.space];
-                    this.animateCoinToPlayer(new THREE.Vector3(tsp.x, 0.5, tsp.z), owner.seat != null ? owner.seat : owner.index);
+                  const tsp = this.spaceCoords[a.tileHit.space];
+                  if (owner && tsp) {
+                    const seat = owner.seat != null ? owner.seat : owner.index;
+                    const style = CHAR_STYLES[((seat || 0) % CHAR_STYLES.length + CHAR_STYLES.length) % CHAR_STYLES.length];
+                    this.animateCoinToPlayer(new THREE.Vector3(tsp.x, 0.5, tsp.z), seat);
+                    this.spawnFloatingBadge(
+                      new THREE.Vector3(tsp.x, 2.35, tsp.z),
+                      `${isOasis ? '📣 CHEER!' : '👎 BOO!'} ${style.icon} ${owner.name} +1💰`,
+                      isOasis ? '#065f46' : '#881337',
+                      style.color,
+                      isOasis ? '#ecfdf5' : '#ffe4e6',
+                      { scaleMul: 1.05, riseH: 1.9, dur: 1.75 }
+                    );
                   }
+                  if (this.onTileHit) this.onTileHit(a.tileHit);
                 }
 
                 if (a.segIdx >= a.path.length - 1) {

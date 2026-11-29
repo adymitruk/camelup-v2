@@ -158,8 +158,88 @@
           this.noise.triggerAttackRelease('32n', now);
           this.synth.triggerAttackRelease('A4', '32n', now + 0.03);
         },
-        playTile(isOasis) {
+        playTile(isOasis, mode = 'hit') {
           if (!this.ensure()) return;
+          const isHit = mode === 'hit';
+          try {
+            const rawCtx = Tone.context && (Tone.context.rawContext || Tone.context._context || Tone.context);
+            if (rawCtx && typeof rawCtx.createOscillator === 'function' && typeof rawCtx.createBiquadFilter === 'function') {
+              const t = rawCtx.currentTime;
+              const master = rawCtx.createGain();
+              master.gain.value = isHit ? 0.34 : 0.22;
+              master.connect(rawCtx.destination);
+
+              if (isOasis) {
+                // Cheer! Bright rising 'woo-hoo!' crowd swell + joyful clap shimmer
+                const dur = isHit ? 0.62 : 0.42;
+                const len = Math.floor(rawCtx.sampleRate * dur);
+                const buf = rawCtx.createBuffer(1, len, rawCtx.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+                const src = rawCtx.createBufferSource();
+                src.buffer = buf;
+                const bp = rawCtx.createBiquadFilter();
+                bp.type = 'bandpass';
+                bp.frequency.setValueAtTime(950, t);
+                bp.frequency.exponentialRampToValueAtTime(2200, t + dur * 0.55);
+                bp.frequency.exponentialRampToValueAtTime(1400, t + dur);
+                bp.Q.value = 1.6;
+                const nGain = rawCtx.createGain();
+                nGain.gain.setValueAtTime(0.001, t);
+                nGain.gain.linearRampToValueAtTime(0.42, t + 0.08);
+                nGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+                src.connect(bp); bp.connect(nGain); nGain.connect(master);
+                src.start(t); src.stop(t + dur);
+
+                // Rising 'yay!' vocal whoop + happy major chord
+                const whoop = rawCtx.createOscillator();
+                whoop.type = 'triangle';
+                whoop.frequency.setValueAtTime(420, t);
+                whoop.frequency.exponentialRampToValueAtTime(780, t + (isHit ? 0.24 : 0.17));
+                const wGain = rawCtx.createGain();
+                wGain.gain.setValueAtTime(0.001, t);
+                wGain.gain.linearRampToValueAtTime(0.32, t + 0.04);
+                wGain.gain.exponentialRampToValueAtTime(0.001, t + (isHit ? 0.34 : 0.24));
+                whoop.connect(wGain); wGain.connect(master);
+                whoop.start(t); whoop.stop(t + (isHit ? 0.36 : 0.26));
+
+                const now = Tone.now();
+                this.chime.triggerAttackRelease('C5', '32n', now);
+                this.chime.triggerAttackRelease('E5', '32n', now + 0.055);
+                this.chime.triggerAttackRelease('G5', '32n', now + 0.11);
+                if (isHit) this.chime.triggerAttackRelease('C6', '16n', now + 0.17);
+                return;
+              } else {
+                // Boo! Low falling crowd groan ('booooo!') with formant filter + sad trombone drop
+                const dur = isHit ? 0.72 : 0.48;
+                const voices = [138, 152, 166];
+                voices.forEach((f0, idx) => {
+                  const osc = rawCtx.createOscillator();
+                  osc.type = 'sawtooth';
+                  osc.frequency.setValueAtTime(f0, t);
+                  osc.frequency.exponentialRampToValueAtTime(f0 * 0.76, t + dur);
+                  // 'oo' vowel formant bandpass around 360-520Hz
+                  const f1 = rawCtx.createBiquadFilter();
+                  f1.type = 'bandpass';
+                  f1.frequency.setValueAtTime(480 + idx * 45, t);
+                  f1.frequency.exponentialRampToValueAtTime(300 + idx * 30, t + dur);
+                  f1.Q.value = 3.2;
+                  const g = rawCtx.createGain();
+                  g.gain.setValueAtTime(0.001, t);
+                  g.gain.linearRampToValueAtTime(0.28, t + 0.07);
+                  g.gain.setValueAtTime(0.24, t + dur * 0.65);
+                  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+                  osc.connect(f1); f1.connect(g); g.connect(master);
+                  osc.start(t); osc.stop(t + dur + 0.02);
+                });
+                const now = Tone.now();
+                this.synth.triggerAttackRelease('Eb4', '16n', now);
+                this.synth.triggerAttackRelease('D4', '16n', now + 0.12);
+                if (isHit) this.synth.triggerAttackRelease('Db4', '8n', now + 0.24);
+                return;
+              }
+            }
+          } catch { /* fallback below */ }
           const now = Tone.now();
           if (isOasis) {
             this.chime.triggerAttackRelease('E5', '32n', now);
@@ -322,6 +402,10 @@
         Scene3D.init();
         Scene3D.onBoardClick = handleBoardClick;
         Scene3D.onHop = () => SoundFX.playHop();
+        Scene3D.onTileHit = (hit) => {
+          SoundFX.playTile(hit && hit.type === 'oasis', 'hit');
+          setTimeout(() => SoundFX.playCoin(), 220);
+        };
         animate(0);
         bindUI();
         $('player-name-input').value = localStorage.getItem('camelup_v2_name') || 'Explorer';
@@ -695,6 +779,19 @@
           act({ type: 'DESERT_TILE', spaceIdx: hit.spaceIdx, tileType: State.desertType });
           return;
         }
+        if (hit.kind === 'desertTile') {
+          const me = myPlayer(st);
+          if (me && hit.ownerId === me.id) {
+            // Clicking your own placed Cheer/Boo tile opens the move/flip picker!
+            State.desertType = hit.tileType === 'mirage' ? 'mirage' : 'oasis';
+            if (State.inlineMode !== 'desert') openInlineDesert();
+          } else {
+            const owner = (st.players || []).find((pl) => pl.id === hit.ownerId);
+            const kindLabel = hit.tileType === 'oasis' ? '📣 Cheer (+1)' : '👎 Boo (−1)';
+            showToast(`${owner ? owner.name : 'Player'}'s ${kindLabel} on S${hit.spaceIdx + 1} (+1💰 when stepped on)`, 'info');
+          }
+          return;
+        }
         if (hit.kind === 'pyramid') {
           act({ type: 'SHAKE' });
           return;
@@ -807,26 +904,39 @@
         updateActionButtons();
       }
 
-      function snapSceneToState(st, view) {
-        const playersWithPresence = mergePresence(st.players, view ? view.players : []);
-        State.visualStacks = st.stacks.map((a) => [...a]);
+      function syncVisualMirror(st, { view = null, instantCamels = true } = {}) {
+        const finished = st.phase === 'finished';
+        const playersWithPresence = mergePresence(st.players || [], view ? view.players : []).map((p) => (
+          finished ? { ...p, raceCardsLeft: 5, legBets: [], pyramidTickets: 0 } : p
+        ));
+        State.visualStacks = (st.stacks || Array.from({ length: 16 }, () => [])).map((a) => [...a]);
         State.visualFinishRunoff = (st.finishRunoff || [[], [], []]).map((a) => [...a]);
         State.visualCrazyRunoff = (st.crazyRunoff || [[], [], []]).map((a) => [...a]);
         State.visualPlayers = JSON.parse(JSON.stringify(playersWithPresence));
-        State.visualDesertTiles = JSON.parse(JSON.stringify(st.desertTiles || {}));
-        State.visualLegTiles = JSON.parse(JSON.stringify(st.legTiles || {}));
-        State.visualTickets = st.pyramidTicketsLeft == null ? 5 : st.pyramidTicketsLeft;
+        State.visualDesertTiles = finished ? {} : JSON.parse(JSON.stringify(st.desertTiles || {}));
+        State.visualLegTiles = finished
+          ? { blue: [5, 3, 2, 2], green: [5, 3, 2, 2], yellow: [5, 3, 2, 2], purple: [5, 3, 2, 2], red: [5, 3, 2, 2] }
+          : JSON.parse(JSON.stringify(st.legTiles || {}));
+        State.visualTickets = finished ? 5 : (st.pyramidTicketsLeft == null ? 5 : st.pyramidTicketsLeft);
         State.visualDice = JSON.parse(JSON.stringify(st.rolledDiceHistory || []));
-        State.visualWinnerBets = (st.overallWinnerBets || []).length;
-        State.visualLoserBets = (st.overallLoserBets || []).length;
+        State.visualWinnerBets = finished ? 0 : (st.overallWinnerBets || []).length;
+        State.visualLoserBets = finished ? 0 : (st.overallLoserBets || []).length;
 
-        Scene3D.syncCamels(st.stacks, true, st.finishRunoff, st.crazyRunoff);
+        Scene3D.syncCamels(State.visualStacks, instantCamels, State.visualFinishRunoff, State.visualCrazyRunoff);
         Scene3D.syncTickets(State.visualTickets);
         Scene3D.syncRolledDice(State.visualDice);
-        Scene3D.syncDesertTiles(st.desertTiles || {}, playersWithPresence);
-        Scene3D.syncLegBetStacks(st.legTiles || {});
+        Scene3D.syncDesertTiles(State.visualDesertTiles, State.visualPlayers);
+        Scene3D.syncLegBetStacks(State.visualLegTiles);
         Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
-        Scene3D.syncPlayers(playersWithPresence, st.currentPlayerIdx, st.phase, st.desertTiles || {}, st.hostSid);
+        if (State.visualPlayers.length) {
+          Scene3D.syncPlayers(State.visualPlayers, st.currentPlayerIdx, st.phase, State.visualDesertTiles, st.hostSid);
+        } else {
+          Scene3D.syncLobbySeats(st.seats || [], st.hostSid);
+        }
+      }
+
+      function snapSceneToState(st, view) {
+        syncVisualMirror(st, { view, instantCamels: true });
       }
 
       function mergePresence(statePlayers, viewPlayers) {
@@ -844,6 +954,402 @@
         return null;
       }
 
+      const ANIMATED_EVENT_TYPES = new Set([
+        'CAMEL_PLACED', 'PYRAMID_SHAKEN', 'LEG_BET_TAKEN', 'DESERT_TILE_PLACED',
+        'RACE_BET_PLACED', 'LEG_SCORED', 'LEG_STARTED', 'PLAYER_RENAMED', 'RACE_SCORED'
+      ]);
+
+      /* Plays a single gameplay event in 3D — shared by BOTH live play and 3D Replay! */
+      async function animateSingleEvent(ev, ctx = {}) {
+        const p = ev.payload || {};
+        const players = State.visualPlayers || [];
+        const hostSid = ctx.hostSid != null ? ctx.hostSid : (State.view ? State.view.state.hostSid : null);
+        const curIdx = ctx.currentPlayerIdx != null ? ctx.currentPlayerIdx : (State.view ? State.view.state.currentPlayerIdx : 0);
+        const isReplay = ctx.mode === 'replay';
+        const isCancelled = () => (ctx.isCancelled ? ctx.isCancelled() : !!(State.replay && State.replay.active));
+        const findPl = (pid) => players.find((x) => x.id === pid);
+        const setBanner = (text) => {
+          if (isReplay) {
+            const el = $('replay-bar-summary');
+            if (el) el.textContent = text;
+          } else {
+            const banner = $('turn-banner-text');
+            if (banner) banner.textContent = text;
+          }
+        };
+        const syncBoardStats = (phase = 'playing') => {
+          if (ctx.onPlayersUpdated) ctx.onPlayersUpdated(players, phase);
+          if (!isReplay && State.view) {
+            renderScoreboard(State.visualStacks, players, curIdx, phase, hostSid);
+          }
+        };
+
+        // If opening setup dice were still sitting on the rug and a non-placement event starts, clear them cleanly
+        if (ev.type !== 'CAMEL_PLACED' && State.setupAnimating) {
+          State.setupDieSlot = 0;
+          State.setupAnimating = false;
+          Scene3D.syncRolledDice(State.visualDice || []);
+        }
+
+        if (ev.type === 'CAMEL_PLACED') {
+          State.setupAnimating = true;
+          const def = camelOf(p.camelId);
+          setBanner(`${p.isCrazy ? '🤪' : '🎲'} Setup: ${def.name} rolled ${p.steps} → Space ${(p.spaceIdx || 0) + 1}`);
+          SoundFX.playDice();
+          for (let s = 0; s < 16; s++) {
+            const idx = (State.visualStacks[s] || []).indexOf(p.camelId);
+            if (idx !== -1) State.visualStacks[s].splice(idx, 1);
+          }
+          const spIdx = Math.max(0, Math.min(15, Number(p.spaceIdx) || 0));
+          State.visualStacks[spIdx].push(p.camelId);
+          const heightIdx = State.visualStacks[spIdx].length - 1;
+          const slotIdx = State.setupDieSlot || 0;
+          State.setupDieSlot = slotIdx + 1;
+
+          await Scene3D.animateCamelPlacement({
+            camelId: p.camelId,
+            isCrazy: !!p.isCrazy,
+            steps: p.steps || 1,
+            spaceIdx: spIdx,
+            heightIdx,
+            dieColorHex: p.dieColorHex,
+            slotIdx
+          });
+          if (isCancelled()) return;
+          Scene3D.syncCamels(State.visualStacks, false);
+          syncBoardStats('playing');
+
+          // Once the last CAMEL_PLACED in the opening series finishes, clear the setup dice off the rug!
+          if (!ctx.keepSetupDice && (!ctx.nextEv || ctx.nextEv.type !== 'CAMEL_PLACED')) {
+            await Scene3D.cancellablePause(320);
+            if (isCancelled()) return;
+            State.setupDieSlot = 0;
+            State.setupAnimating = false;
+            Scene3D.syncRolledDice([]);
+          }
+        } else if (ev.type === 'PYRAMID_SHAKEN') {
+          const actor = findPl(p.playerId);
+          const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
+          const slotIdx = State.visualDice.length;
+
+          State.visualTickets = Math.max(0, State.visualTickets - 1);
+          Scene3D.syncTickets(State.visualTickets);
+          SoundFX.playDice();
+          await Scene3D.animatePyramidRoll({
+            playerSeat: seat,
+            dieColorHex: p.dieColorHex,
+            steps: p.steps,
+            slotIdx
+          });
+          if (isCancelled()) return;
+          State.visualDice.push({ colorHex: p.dieColorHex, value: p.steps, camelId: p.camelId });
+          if (actor) actor.pyramidTickets = (actor.pyramidTickets || 0) + 1;
+          Scene3D.syncPlayers(players, curIdx, 'playing', State.visualDesertTiles, hostSid);
+
+          // Compute exact space-by-space path on our visualStacks mirror
+          const loc = findCamelIn(State.visualStacks, p.camelId);
+          if (loc) {
+            const startSpace = loc.space;
+            const moving = State.visualStacks[startSpace].splice(loc.height);
+            const dir = p.isCrazy ? -1 : 1;
+            const waypoints = [startSpace];
+            let dest = startSpace + dir * p.steps;
+            let tileHit = null;
+            let landUnder = false;
+
+            const stepTo = (target) => {
+              const cl = Math.max(-3, Math.min(18, target));
+              let cur = waypoints[waypoints.length - 1];
+              const sd = cl >= cur ? 1 : -1;
+              while (cur !== cl) { cur += sd; waypoints.push(cur); }
+            };
+
+            const placeVisual = (space, onTop) => {
+              if (!Array.isArray(State.visualFinishRunoff)) State.visualFinishRunoff = [[], [], []];
+              if (!Array.isArray(State.visualCrazyRunoff)) State.visualCrazyRunoff = [[], [], []];
+              if (space >= 16) {
+                State.visualFinishRunoff[Math.min(2, space - 16)].push(...moving);
+              } else if (space < 0) {
+                State.visualCrazyRunoff[Math.min(2, -1 - space)].push(...moving);
+              } else if (onTop) {
+                State.visualStacks[space].push(...moving);
+              } else {
+                State.visualStacks[space].unshift(...moving);
+              }
+            };
+
+            if (!p.isCrazy && dest >= 16) {
+              const over = Math.min(18, dest);
+              stepTo(over);
+              placeVisual(over, true);
+            } else if (p.isCrazy && dest < 0) {
+              const under = Math.max(-3, dest);
+              stepTo(under);
+              placeVisual(under, true);
+            } else {
+              stepTo(dest);
+              const tile = State.visualDesertTiles[dest];
+              if (tile) {
+                const owner = findPl(tile.playerId);
+                if (owner) owner.coins = (owner.coins || 0) + 1;
+                tileHit = { space: dest, type: tile.type, ownerId: tile.playerId };
+                if (tile.type === 'oasis') {
+                  const nxt = dest + dir;
+                  if (!p.isCrazy && nxt >= 16) {
+                    const over = Math.min(18, nxt);
+                    stepTo(over);
+                    placeVisual(over, true);
+                  } else if (p.isCrazy && nxt < 0) {
+                    const under = Math.max(-3, nxt);
+                    stepTo(under);
+                    placeVisual(under, true);
+                  } else {
+                    waypoints.push(nxt);
+                    placeVisual(nxt, true);
+                  }
+                } else {
+                  // Boo / Mirage: hop BACK 1 space and tuck UNDERNEATH!
+                  landUnder = true;
+                  const back = dest - dir;
+                  if (back < 0) {
+                    const under = Math.max(-3, back);
+                    stepTo(under);
+                    placeVisual(under, true);
+                    landUnder = false;
+                  } else if (back > 15) {
+                    const over = Math.min(18, back);
+                    stepTo(over);
+                    placeVisual(over, true);
+                    landUnder = false;
+                  } else {
+                    waypoints.push(back);
+                    placeVisual(back, false);
+                  }
+                }
+              } else {
+                placeVisual(dest, true);
+              }
+            }
+
+            Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
+            await Scene3D.animateCamelMove({
+              movingGroup: moving,
+              path: waypoints,
+              landUnder,
+              tileHit,
+              players
+            });
+            if (isCancelled()) return;
+            Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
+            if (tileHit) {
+              if (document.hidden) SoundFX.playTile(tileHit.type === 'oasis', 'hit');
+              Scene3D.syncPlayers(players, curIdx, 'playing', State.visualDesertTiles, hostSid);
+            }
+            syncBoardStats('playing');
+          }
+        } else if (ev.type === 'LEG_BET_TAKEN') {
+          const actor = findPl(p.playerId);
+          const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
+          SoundFX.playCard();
+          if (State.visualLegTiles && State.visualLegTiles[p.camelId] && State.visualLegTiles[p.camelId].length) {
+            State.visualLegTiles[p.camelId].shift();
+          }
+          Scene3D.syncLegBetStacks(State.visualLegTiles || {});
+          await Scene3D.animateLegBet({ playerSeat: seat, camelId: p.camelId, value: p.value });
+          if (isCancelled()) return;
+          if (actor) {
+            actor.legBets = actor.legBets || [];
+            actor.legBets.push({ camelId: p.camelId, value: p.value });
+          }
+          Scene3D.syncPlayers(players, curIdx, 'playing', State.visualDesertTiles, hostSid);
+          syncBoardStats('playing');
+        } else if (ev.type === 'DESERT_TILE_PLACED') {
+          const actor = findPl(p.playerId);
+          const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
+          let fromSpaceIdx = null;
+          Object.keys(State.visualDesertTiles).forEach((k) => {
+            if (State.visualDesertTiles[k].playerId === p.playerId) {
+              fromSpaceIdx = Number(k);
+              delete State.visualDesertTiles[k];
+            }
+          });
+          if (fromSpaceIdx !== null) {
+            Scene3D.syncDesertTiles(State.visualDesertTiles, players);
+          }
+          SoundFX.playTile(p.tileType === 'oasis', 'place');
+          await Scene3D.animateDesertTile({ playerSeat: seat, spaceIdx: p.spaceIdx, fromSpaceIdx, tileType: p.tileType });
+          if (isCancelled()) return;
+          State.visualDesertTiles[p.spaceIdx] = { playerId: p.playerId, type: p.tileType };
+          Scene3D.syncDesertTiles(State.visualDesertTiles, players);
+          Scene3D.syncPlayers(players, curIdx, 'playing', State.visualDesertTiles, hostSid);
+        } else if (ev.type === 'RACE_BET_PLACED') {
+          const actor = findPl(p.playerId);
+          const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
+          SoundFX.playCard();
+          if (actor) actor.raceCardsLeft = Math.max(0, (actor.raceCardsLeft == null ? 5 : actor.raceCardsLeft) - 1);
+          Scene3D.syncPlayers(players, curIdx, 'playing', State.visualDesertTiles, hostSid);
+          await Scene3D.animateRaceBet({ playerSeat: seat, betType: p.betType });
+          if (isCancelled()) return;
+          if (p.betType === 'loser') State.visualLoserBets += 1;
+          else State.visualWinnerBets += 1;
+          Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
+          syncBoardStats('playing');
+        } else if (ev.type === 'LEG_SCORED') {
+          // Never show the leg summary card — the 3D spotlight ceremony above the pyramid shows every score!
+          hideOutcomeBanner();
+          let breakdown = p.breakdown;
+          if (!Array.isArray(breakdown)) {
+            breakdown = players.map((pl) => {
+              const items = [];
+              const tix = pl.pyramidTickets || 0;
+              if (tix > 0) items.push({ kind: 'ticket', count: tix, delta: tix, label: `+${tix}💰` });
+              const payRow = (p.payouts || []).find((r) => r.playerId === pl.id);
+              (pl.legBets || []).forEach((b) => {
+                items.push({ kind: 'legBet', camelId: b.camelId, value: b.value, delta: 0, label: `${camelOf(b.camelId).name} ${b.value}` });
+              });
+              let dt = null;
+              Object.entries(State.visualDesertTiles || {}).forEach(([k, v]) => {
+                if (v && v.playerId === pl.id) dt = { spaceIdx: Number(k), type: v.type };
+              });
+              return { playerId: pl.id, seat: pl.seat, name: pl.name, items, desertTile: dt, net: payRow ? payRow.amount : 0 };
+            }).filter((b) => b.items.length || b.desertTile);
+          }
+
+          const appliedIds = new Set();
+          const inFlightDesertOwners = new Set();
+          const tilesForPlayerTrays = () => {
+            const merged = { ...State.visualDesertTiles };
+            inFlightDesertOwners.forEach((pid) => { merged[`__inflight_${pid}`] = { playerId: pid, type: 'oasis' }; });
+            return merged;
+          };
+
+          await Scene3D.animateLegScoringBreakdown(breakdown, players, {
+            onPlayerStart: (b) => {
+              const pl = findPl(b.playerId);
+              if (pl) { pl.legBets = []; pl.pyramidTickets = 0; }
+              if (b.desertTile && b.desertTile.spaceIdx != null) {
+                delete State.visualDesertTiles[b.desertTile.spaceIdx];
+                inFlightDesertOwners.add(b.playerId);
+                Scene3D.syncDesertTiles(State.visualDesertTiles, players);
+              }
+              Scene3D.syncPlayers(players, curIdx, 'playing', tilesForPlayerTrays(), hostSid);
+              setBanner(`🏜️ Leg ${p.legNumber} Scoring — ${b.name} (${b.net >= 0 ? '+' : '−'}${Math.abs(b.net)}💰)`);
+            },
+            onPlayerLanded: (b) => {
+              appliedIds.add(b.playerId);
+              const row = (p.payouts || []).find((r) => r.playerId === b.playerId);
+              const pl = findPl(b.playerId);
+              if (pl && row) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
+              Scene3D.syncPlayers(players, curIdx, 'playing', tilesForPlayerTrays(), hostSid);
+              syncBoardStats('playing');
+            },
+            onPieceReturned: (piece) => {
+              SoundFX.playCard();
+              if (piece.kind === 'ticket') {
+                State.visualTickets = Math.min(5, (State.visualTickets || 0) + (piece.count || 1));
+                Scene3D.syncTickets(State.visualTickets);
+              } else if (piece.kind === 'legBet' && piece.camelId) {
+                if (!State.visualLegTiles) State.visualLegTiles = { blue: [], green: [], yellow: [], purple: [], red: [] };
+                if (!Array.isArray(State.visualLegTiles[piece.camelId])) State.visualLegTiles[piece.camelId] = [];
+                if (State.visualLegTiles[piece.camelId].length < 4) {
+                  State.visualLegTiles[piece.camelId].push(piece.value);
+                  State.visualLegTiles[piece.camelId].sort((a, b) => b - a);
+                }
+                Scene3D.syncLegBetStacks(State.visualLegTiles);
+              } else if (piece.kind === 'desertTile' && piece.playerId) {
+                inFlightDesertOwners.delete(piece.playerId);
+                Scene3D.syncPlayers(players, curIdx, 'playing', tilesForPlayerTrays(), hostSid);
+              }
+            },
+            playPositive: () => SoundFX.playConfetti(),
+            playNegative: () => SoundFX.playCrumble()
+          });
+          if (isCancelled()) return;
+
+          // Reconcile any remaining payouts/pieces just in case
+          (p.payouts || []).forEach((row) => {
+            if (appliedIds.has(row.playerId)) return;
+            const pl = findPl(row.playerId);
+            if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
+          });
+          players.forEach((pl) => { pl.legBets = []; pl.pyramidTickets = 0; });
+          State.visualDesertTiles = {};
+          Scene3D.syncDesertTiles({}, players);
+          Scene3D.syncPlayers(players, curIdx, 'playing', {}, hostSid);
+          syncBoardStats('playing');
+          await Scene3D.cancellablePause(260);
+        } else if (ev.type === 'LEG_STARTED') {
+          State.visualTickets = 5;
+          State.visualDice = [];
+          State.visualDesertTiles = {};
+          State.visualLegTiles = { blue: [5,3,2,2], green: [5,3,2,2], yellow: [5,3,2,2], purple: [5,3,2,2], red: [5,3,2,2] };
+          players.forEach((pl) => { pl.legBets = []; pl.pyramidTickets = 0; });
+          Scene3D.syncTickets(5);
+          Scene3D.syncRolledDice([]);
+          Scene3D.syncDesertTiles({}, players);
+          Scene3D.syncLegBetStacks(State.visualLegTiles);
+          Scene3D.syncPlayers(players, p.firstPlayerIdx || 0, 'playing', {}, hostSid);
+        } else if (ev.type === 'PLAYER_RENAMED') {
+          const target = players.find((x) => x.seat === p.seat);
+          if (target && p.name) target.name = p.name;
+          Scene3D.syncPlayers(players, curIdx, 'playing', State.visualDesertTiles, hostSid);
+          syncBoardStats('playing');
+        } else if (ev.type === 'RACE_SCORED') {
+          // No score card popup for final winner/loser scoring — animate every bet card above the pyramid!
+          hideOutcomeBanner();
+          SoundFX.playFanfare();
+          const breakdown = Array.isArray(p.breakdown) ? p.breakdown : [];
+          const appliedTotals = {};
+
+          if (breakdown.length) {
+            await Scene3D.animateFinalScoringBreakdown(breakdown, players, {
+              onCardStart: (b) => {
+                if (b.betType === 'loser') State.visualLoserBets = Math.max(0, (State.visualLoserBets || 0) - 1);
+                else State.visualWinnerBets = Math.max(0, (State.visualWinnerBets || 0) - 1);
+                Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
+                const role = b.betType === 'loser' ? '🐢 Loser Bet' : '🥇 Winner Bet';
+                setBanner(`🏆 Final Scoring — ${b.name} (${role}: ${camelOf(b.camelId).name} ${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}💰)`);
+              },
+              onCardLanded: (b) => {
+                appliedTotals[b.playerId] = (appliedTotals[b.playerId] || 0) + b.delta;
+                const pl = findPl(b.playerId);
+                if (pl) {
+                  pl.coins = Math.max(0, (pl.coins || 0) + b.delta);
+                }
+                Scene3D.syncPlayers(players, curIdx, 'finished', {}, hostSid);
+                syncBoardStats('finished');
+              },
+              onCardReturned: (b) => {
+                SoundFX.playCard();
+                const pl = findPl(b.playerId);
+                if (pl) {
+                  pl.raceCardsLeft = Math.min(5, (pl.raceCardsLeft || 0) + 1);
+                }
+                Scene3D.syncPlayers(players, curIdx, 'finished', {}, hostSid);
+                syncBoardStats('finished');
+              },
+              playPositive: () => SoundFX.playConfetti(),
+              playNegative: () => SoundFX.playCrumble()
+            });
+            if (isCancelled()) return;
+          }
+
+          // Reconcile any residual payout difference (e.g. legacy events without breakdown)
+          (p.payouts || []).forEach((row) => {
+            const rem = row.amount - (appliedTotals[row.playerId] || 0);
+            if (!rem) return;
+            const pl = findPl(row.playerId);
+            if (pl) pl.coins = Math.max(0, (pl.coins || 0) + rem);
+          });
+          players.forEach((pl) => { pl.raceCardsLeft = 5; });
+          State.visualWinnerBets = 0;
+          State.visualLoserBets = 0;
+          Scene3D.syncFinishPiles(0, 0);
+          Scene3D.syncPlayers(players, curIdx, 'finished', {}, hostSid);
+          syncBoardStats('finished');
+        }
+      }
+
       /* Plays every queued event sequentially in 3D — including 1-step mirage round trips,
        * stacked camel carrying, boo sliding underneath, flying tickets, flying bet cards,
        * flying desert tiles, and coin payouts! */
@@ -854,340 +1360,14 @@
           while (State.animQueue.length) {
             if (State.replay && State.replay.active) { State.animQueue = []; break; }
             const { ev } = State.animQueue.shift();
-            const p = ev.payload || {};
-            const players = State.visualPlayers || (State.view && State.view.state.players) || [];
-            const hostSid = State.view ? State.view.state.hostSid : null;
-            const findPl = (pid) => players.find((x) => x.id === pid);
-
-            if (ev.type === 'CAMEL_PLACED') {
-              State.setupAnimating = true;
-              const def = camelOf(p.camelId);
-              const banner = $('turn-banner-text');
-              if (banner) {
-                banner.textContent = `${p.isCrazy ? '🤪' : '🎲'} Setup: ${def.name} rolled ${p.steps} → Space ${(p.spaceIdx || 0) + 1}`;
-              }
-              SoundFX.playDice();
-              // Place into visualStacks mirror and animate the camel trotting onto its rolled space
-              for (let s = 0; s < 16; s++) {
-                const idx = (State.visualStacks[s] || []).indexOf(p.camelId);
-                if (idx !== -1) State.visualStacks[s].splice(idx, 1);
-              }
-              const spIdx = Math.max(0, Math.min(15, Number(p.spaceIdx) || 0));
-              State.visualStacks[spIdx].push(p.camelId);
-              const heightIdx = State.visualStacks[spIdx].length - 1;
-              const slotIdx = State.setupDieSlot || 0;
-              State.setupDieSlot = slotIdx + 1;
-
-              await Scene3D.animateCamelPlacement({
-                camelId: p.camelId,
-                isCrazy: !!p.isCrazy,
-                steps: p.steps || 1,
-                spaceIdx: spIdx,
-                heightIdx,
-                dieColorHex: p.dieColorHex,
-                slotIdx
-              });
-              Scene3D.syncCamels(State.visualStacks, false);
-              if (State.view) {
-                renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
-              }
-
-              // Once the last CAMEL_PLACED in the opening series finishes, clear the setup dice off the rug!
-              const nextEv = State.animQueue[0] && State.animQueue[0].ev;
-              if (!nextEv || nextEv.type !== 'CAMEL_PLACED') {
-                await sleep(320);
-                State.setupDieSlot = 0;
-                State.setupAnimating = false;
-                Scene3D.syncRolledDice([]);
-              }
-            } else if (ev.type === 'PYRAMID_SHAKEN') {
-              const actor = findPl(p.playerId);
-              const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
-              const slotIdx = State.visualDice.length;
-
-              // Decrement visible ticket stack & play rattle + flying ticket + flying die!
-              State.visualTickets = Math.max(0, State.visualTickets - 1);
-              Scene3D.syncTickets(State.visualTickets);
-              SoundFX.playDice();
-              await Scene3D.animatePyramidRoll({
-                playerSeat: seat,
-                dieColorHex: p.dieColorHex,
-                steps: p.steps,
-                slotIdx
-              });
-              State.visualDice.push({ colorHex: p.dieColorHex, value: p.steps, camelId: p.camelId });
-              if (actor) actor.pyramidTickets = (actor.pyramidTickets || 0) + 1;
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-
-              // Compute exact space-by-space path on our visualStacks mirror
-              const loc = findCamelIn(State.visualStacks, p.camelId);
-              if (loc) {
-                const startSpace = loc.space;
-                const moving = State.visualStacks[startSpace].splice(loc.height);
-                const dir = p.isCrazy ? -1 : 1;
-                const waypoints = [startSpace];
-                let dest = startSpace + dir * p.steps;
-                let tileHit = null;
-                let landUnder = false;
-
-                const stepTo = (target) => {
-                  const cl = Math.max(-3, Math.min(18, target));
-                  let cur = waypoints[waypoints.length - 1];
-                  const sd = cl >= cur ? 1 : -1;
-                  while (cur !== cl) { cur += sd; waypoints.push(cur); }
-                };
-
-                const placeVisual = (space, onTop) => {
-                  if (!Array.isArray(State.visualFinishRunoff)) State.visualFinishRunoff = [[], [], []];
-                  if (!Array.isArray(State.visualCrazyRunoff)) State.visualCrazyRunoff = [[], [], []];
-                  if (space >= 16) {
-                    State.visualFinishRunoff[Math.min(2, space - 16)].push(...moving);
-                  } else if (space < 0) {
-                    State.visualCrazyRunoff[Math.min(2, -1 - space)].push(...moving);
-                  } else if (onTop) {
-                    State.visualStacks[space].push(...moving);
-                  } else {
-                    State.visualStacks[space].unshift(...moving);
-                  }
-                };
-
-                if (!p.isCrazy && dest >= 16) {
-                  const over = Math.min(18, dest);
-                  stepTo(over);
-                  placeVisual(over, true);
-                } else if (p.isCrazy && dest < 0) {
-                  const under = Math.max(-3, dest);
-                  stepTo(under);
-                  placeVisual(under, true);
-                } else {
-                  stepTo(dest);
-                  const tile = State.visualDesertTiles[dest];
-                  if (tile) {
-                    const owner = findPl(tile.playerId);
-                    if (owner) owner.coins = (owner.coins || 0) + 1;
-                    tileHit = { space: dest, type: tile.type, ownerId: tile.playerId };
-                    if (tile.type === 'oasis') {
-                      const nxt = dest + dir;
-                      if (!p.isCrazy && nxt >= 16) {
-                        const over = Math.min(18, nxt);
-                        stepTo(over);
-                        placeVisual(over, true);
-                      } else if (p.isCrazy && nxt < 0) {
-                        const under = Math.max(-3, nxt);
-                        stepTo(under);
-                        placeVisual(under, true);
-                      } else {
-                        waypoints.push(nxt);
-                        placeVisual(nxt, true);
-                      }
-                    } else {
-                      // Boo / Mirage: hop BACK 1 space and tuck UNDERNEATH!
-                      landUnder = true;
-                      const back = dest - dir;
-                      if (back < 0) {
-                        const under = Math.max(-3, back);
-                        stepTo(under);
-                        placeVisual(under, true);
-                        landUnder = false;
-                      } else if (back > 15) {
-                        const over = Math.min(18, back);
-                        stepTo(over);
-                        placeVisual(over, true);
-                        landUnder = false;
-                      } else {
-                        waypoints.push(back);
-                        placeVisual(back, false);
-                      }
-                    }
-                  } else {
-                    placeVisual(dest, true);
-                  }
-                }
-
-                // Set final camel targets BEFORE waypoint anim starts so existing camels on destination
-                // lift smoothly when landUnder=true (Boo)!
-                Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
-                await Scene3D.animateCamelMove({
-                  movingGroup: moving,
-                  path: waypoints,
-                  landUnder,
-                  tileHit,
-                  players
-                });
-                Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
-                if (tileHit) {
-                  SoundFX.playTile(tileHit.type === 'oasis');
-                  Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-                }
-                if (State.view) {
-                  renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
-                }
-              }
-            } else if (ev.type === 'LEG_BET_TAKEN') {
-              const actor = findPl(p.playerId);
-              const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
-              SoundFX.playCard();
-              if (State.visualLegTiles && State.visualLegTiles[p.camelId] && State.visualLegTiles[p.camelId].length) {
-                State.visualLegTiles[p.camelId].shift();
-              }
-              Scene3D.syncLegBetStacks(State.visualLegTiles || {});
-              await Scene3D.animateLegBet({ playerSeat: seat, camelId: p.camelId, value: p.value });
-              if (actor) {
-                actor.legBets = actor.legBets || [];
-                actor.legBets.push({ camelId: p.camelId, value: p.value });
-              }
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-            } else if (ev.type === 'DESERT_TILE_PLACED') {
-              const actor = findPl(p.playerId);
-              const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
-              SoundFX.playCard();
-              Object.keys(State.visualDesertTiles).forEach((k) => {
-                if (State.visualDesertTiles[k].playerId === p.playerId) delete State.visualDesertTiles[k];
-              });
-              await Scene3D.animateDesertTile({ playerSeat: seat, spaceIdx: p.spaceIdx, tileType: p.tileType });
-              State.visualDesertTiles[p.spaceIdx] = { playerId: p.playerId, type: p.tileType };
-              Scene3D.syncDesertTiles(State.visualDesertTiles, players);
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-            } else if (ev.type === 'RACE_BET_PLACED') {
-              const actor = findPl(p.playerId);
-              const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
-              SoundFX.playCard();
-              if (actor) actor.raceCardsLeft = Math.max(0, (actor.raceCardsLeft == null ? 5 : actor.raceCardsLeft) - 1);
-              await Scene3D.animateRaceBet({ playerSeat: seat, betType: p.betType });
-              if (p.betType === 'loser') State.visualLoserBets += 1;
-              else State.visualWinnerBets += 1;
-              Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-            } else if (ev.type === 'LEG_SCORED') {
-              showLegOutcome(p.legNumber, p.lines || []);
-              // Build breakdown if present (or synthesize from visual trays + desert tiles for older events)
-              let breakdown = p.breakdown;
-              if (!Array.isArray(breakdown)) {
-                breakdown = players.map((pl) => {
-                  const items = [];
-                  const tix = pl.pyramidTickets || 0;
-                  if (tix > 0) items.push({ kind: 'ticket', count: tix, delta: tix, label: `+${tix}💰` });
-                  const payRow = (p.payouts || []).find((r) => r.playerId === pl.id);
-                  (pl.legBets || []).forEach((b) => {
-                    items.push({ kind: 'legBet', camelId: b.camelId, value: b.value, delta: 0, label: `${camelOf(b.camelId).name} ${b.value}` });
-                  });
-                  let dt = null;
-                  Object.entries(State.visualDesertTiles || {}).forEach(([k, v]) => {
-                    if (v && v.playerId === pl.id) dt = { spaceIdx: Number(k), type: v.type };
-                  });
-                  return { playerId: pl.id, seat: pl.seat, name: pl.name, items, desertTile: dt, net: payRow ? payRow.amount : 0 };
-                }).filter((b) => b.items.length || b.desertTile);
-              }
-
-              const appliedIds = new Set();
-              // One player at a time: player + used pieces fly up above pyramid -> confetti/crumbling cookie
-              // -> player floats back (updating coins & leaderboard +/-!) -> pieces fly home -> next player!
-              await Scene3D.animateLegScoringBreakdown(breakdown, players, {
-                onPlayerStart: (b) => {
-                  const pl = findPl(b.playerId);
-                  if (pl) { pl.legBets = []; pl.pyramidTickets = 0; }
-                  if (b.desertTile && b.desertTile.spaceIdx != null) {
-                    delete State.visualDesertTiles[b.desertTile.spaceIdx];
-                    Scene3D.syncDesertTiles(State.visualDesertTiles, players);
-                  }
-                  Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-                  const banner = $('turn-banner-text');
-                  if (banner) {
-                    banner.textContent = `🏜️ Leg ${p.legNumber} Scoring — ${b.name} (${b.net >= 0 ? '+' : '−'}${Math.abs(b.net)}💰)`;
-                  }
-                },
-                onPlayerLanded: (b) => {
-                  appliedIds.add(b.playerId);
-                  const row = (p.payouts || []).find((r) => r.playerId === b.playerId);
-                  const pl = findPl(b.playerId);
-                  if (pl && row) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
-                  Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-                  if (State.view) {
-                    renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
-                  }
-                },
-                playPositive: () => SoundFX.playConfetti(),
-                playNegative: () => SoundFX.playCrumble()
-              });
-
-              // Reconcile any remaining payouts/pieces just in case
-              (p.payouts || []).forEach((row) => {
-                if (appliedIds.has(row.playerId)) return;
-                const pl = findPl(row.playerId);
-                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
-              });
-              players.forEach((pl) => { pl.legBets = []; pl.pyramidTickets = 0; });
-              State.visualDesertTiles = {};
-              Scene3D.syncDesertTiles({}, players);
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', {}, hostSid);
-              if (State.view) {
-                renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
-              }
-              await sleep(300);
-            } else if (ev.type === 'LEG_STARTED') {
-              State.visualTickets = 5;
-              State.visualDice = [];
-              State.visualDesertTiles = {};
-              State.visualLegTiles = { blue: [5,3,2,2], green: [5,3,2,2], yellow: [5,3,2,2], purple: [5,3,2,2], red: [5,3,2,2] };
-              players.forEach((pl) => { pl.legBets = []; pl.pyramidTickets = 0; });
-              Scene3D.syncTickets(5);
-              Scene3D.syncRolledDice([]);
-              Scene3D.syncDesertTiles({}, players);
-              Scene3D.syncLegBetStacks(State.visualLegTiles);
-              Scene3D.syncPlayers(players, p.firstPlayerIdx || 0, 'playing', {}, hostSid);
-            } else if (ev.type === 'PLAYER_RENAMED') {
-              const target = players.find((x) => x.seat === p.seat);
-              if (target && p.name) target.name = p.name;
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-              renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
-            } else if (ev.type === 'RACE_SCORED') {
-              // No score card popup for final winner/loser scoring — animate every bet card above the pyramid!
-              hideOutcomeBanner();
-              SoundFX.playFanfare();
-              const breakdown = Array.isArray(p.breakdown) ? p.breakdown : [];
-              const appliedTotals = {};
-
-              if (breakdown.length) {
-                await Scene3D.animateFinalScoringBreakdown(breakdown, players, {
-                  onCardStart: (b) => {
-                    if (b.betType === 'loser') State.visualLoserBets = Math.max(0, (State.visualLoserBets || 0) - 1);
-                    else State.visualWinnerBets = Math.max(0, (State.visualWinnerBets || 0) - 1);
-                    Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
-                    const banner = $('turn-banner-text');
-                    if (banner) {
-                      const role = b.betType === 'loser' ? '🐢 Loser Bet' : '🥇 Winner Bet';
-                      banner.textContent = `🏆 Final Scoring — ${b.name} (${role}: ${camelOf(b.camelId).name} ${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}💰)`;
-                    }
-                  },
-                  onCardLanded: (b) => {
-                    appliedTotals[b.playerId] = (appliedTotals[b.playerId] || 0) + b.delta;
-                    const pl = findPl(b.playerId);
-                    if (pl) {
-                      pl.coins = Math.max(0, (pl.coins || 0) + b.delta);
-                      pl.raceCardsLeft = Math.min(5, (pl.raceCardsLeft || 0) + 1);
-                    }
-                    Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'finished', {}, hostSid);
-                    if (State.view) {
-                      renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'finished', hostSid);
-                    }
-                  },
-                  playPositive: () => SoundFX.playConfetti(),
-                  playNegative: () => SoundFX.playCrumble()
-                });
-              }
-
-              // Reconcile any residual payout difference (e.g. legacy events without breakdown)
-              (p.payouts || []).forEach((row) => {
-                const rem = row.amount - (appliedTotals[row.playerId] || 0);
-                if (!rem) return;
-                const pl = findPl(row.playerId);
-                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + rem);
-              });
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'finished', {}, hostSid);
-              if (State.view) {
-                renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'finished', hostSid);
-              }
-            }
+            const nextEv = State.animQueue[0] && State.animQueue[0].ev;
+            await animateSingleEvent(ev, {
+              mode: 'live',
+              currentPlayerIdx: State.view ? State.view.state.currentPlayerIdx : 0,
+              hostSid: State.view ? State.view.state.hostSid : null,
+              nextEv,
+              isCancelled: () => !!(State.replay && State.replay.active)
+            });
           }
         } finally {
           State.animating = false;
@@ -1245,7 +1425,11 @@
         const hostSid = st.hostSid;
         const hostSeatNum = primaryHostSeat(st.seats, hostSid);
 
-        st.seats.slice().sort((a, b) => a.seat - b.seat).forEach((row) => {
+        const sortedSeats = st.seats.slice().sort((a, b) => a.seat - b.seat);
+        const hasActionCol = isHost || sortedSeats.some((r) => r.sid && r.sid === view.you.sid);
+        const rowCols = hasActionCol ? 'minmax(0, 1fr) 7rem 3.75rem' : 'minmax(0, 1fr) 7rem';
+
+        sortedSeats.forEach((row) => {
           const ch = characterOf(row.seat);
           const live = (view.seats || []).find((x) => x.seat === row.seat);
           const connected = row.kind === 'ai' ? true : (live ? live.connected : false);
@@ -1253,26 +1437,40 @@
           const isHostRow = row.kind === 'human' && row.sid && row.seat === hostSeatNum;
 
           const el = document.createElement('div');
-          el.className = 'flex items-center justify-between gap-2 px-3 py-2 rounded-xl border';
+          el.className = 'items-center gap-2 px-3 py-2 rounded-xl border';
+          el.style.display = 'grid';
+          el.style.gridTemplateColumns = rowCols;
           el.style.borderLeftWidth = '3px';
           el.style.borderLeftColor = ch.color;
 
+          // Column 1: Player / Robot identity (aligned dot + character icon + name)
+          const colName = document.createElement('div');
+          colName.className = 'flex items-center gap-1.5 min-w-0';
+
+          // Column 2: Role / Status label (straight left-aligned column across every row)
+          const colRole = document.createElement('div');
+          colRole.className = 'text-[10px] uppercase tracking-wider whitespace-nowrap text-left';
+
+          // Column 3: Row action button (✏️ / revoke / × / empty spacer)
+          const colAction = document.createElement('div');
+          colAction.className = 'flex items-center justify-end gap-1';
+
           if (row.kind === 'ai') {
             el.classList.add('bg-sky-500/10', 'border-sky-400/20');
-            el.innerHTML = `<span class="text-xs sm:text-sm text-sky-200 font-medium">${ch.icon} ${esc(row.name || 'Robot')} <span class="text-[10px] opacity-65">(${ch.name})</span></span>
-              <span class="text-[10px] uppercase tracking-wider text-sky-300/70">🤖 robot</span>`;
+            colName.innerHTML = `<span class="w-1.5 h-1.5 rounded-full shrink-0 bg-sky-400"></span>
+              <span class="w-4 text-center shrink-0 text-xs sm:text-sm">${ch.icon}</span>
+              <span class="text-xs sm:text-sm text-sky-200 font-medium truncate">${esc(row.name || 'Robot')}</span>
+              <span class="text-[10px] opacity-65 shrink-0">(${ch.name})</span>`;
+            colRole.classList.add('text-sky-300/75');
+            colRole.textContent = '🤖 robot';
           } else if (row.sid) {
             el.classList.add('bg-amber-500/15', 'border-amber-400/25');
-            const left = document.createElement('div');
-            left.className = 'flex items-center gap-1.5 min-w-0 flex-1';
-            left.innerHTML = `<span class="w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
-              ${isHostRow ? '<span title="Host" class="shrink-0">👑</span>' : ''}
-              <span class="text-xs sm:text-sm font-semibold text-amber-100 truncate">${ch.icon} ${esc(row.name)}</span>
+            colName.innerHTML = `<span class="w-1.5 h-1.5 rounded-full shrink-0 ${connected ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+              <span class="w-4 text-center shrink-0 text-xs sm:text-sm">${ch.icon}</span>
+              <span class="text-xs sm:text-sm font-semibold text-amber-100 truncate">${esc(row.name)}</span>
               <span class="text-[10px] font-normal opacity-65 shrink-0">(${ch.name})</span>`;
-            el.appendChild(left);
-
-            const right = document.createElement('div');
-            right.className = 'flex items-center gap-1.5 shrink-0';
+            colRole.classList.add(mine ? 'text-emerald-300' : 'text-amber-300/75');
+            colRole.textContent = isHostRow ? (mine ? '👑 Host · You' : '👑 Host') : (mine ? 'This screen' : 'Remote');
             if (mine) {
               const editBtn = document.createElement('button');
               editBtn.type = 'button';
@@ -1280,17 +1478,15 @@
               editBtn.textContent = '✏️';
               editBtn.title = 'Rename your character';
               editBtn.onclick = () => openInlineRename(el, row.seat, row.name);
-              right.appendChild(editBtn);
+              colAction.appendChild(editBtn);
             }
-            const tag = document.createElement('span');
-            tag.className = `text-[10px] uppercase tracking-wider ${mine ? 'text-emerald-300' : 'text-amber-300/75'}`;
-            tag.textContent = isHostRow ? (mine ? '👑 Host · You' : '👑 Host') : (mine ? 'This screen' : 'Remote');
-            right.appendChild(tag);
-            el.appendChild(right);
           } else {
             el.classList.add('bg-black/25', 'border-dashed', 'border-amber-500/25');
-            el.innerHTML = `<span class="text-xs sm:text-sm text-amber-200/70">${ch.icon} ${ch.name} — open seat</span>
-              <span class="text-[10px] text-amber-300/55">waiting</span>`;
+            colName.innerHTML = `<span class="w-1.5 h-1.5 rounded-full shrink-0 bg-amber-500/35"></span>
+              <span class="w-4 text-center shrink-0 text-xs sm:text-sm">${ch.icon}</span>
+              <span class="text-xs sm:text-sm text-amber-200/70 truncate">${ch.name} — open seat</span>`;
+            colRole.classList.add('text-amber-300/55');
+            colRole.textContent = 'waiting';
           }
 
           if (isHost && row.sid && row.sid !== view.you.sid) {
@@ -1299,7 +1495,7 @@
             rv.className = 'px-2 py-0.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-[10px]';
             rv.textContent = 'revoke';
             rv.onclick = () => lobbyRevoke(row.seat);
-            el.appendChild(rv);
+            colAction.appendChild(rv);
           }
           if (isHost && !row.sid) {
             const rm = document.createElement('button');
@@ -1307,8 +1503,12 @@
             rm.className = 'px-2 py-0.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-xs';
             rm.textContent = '×';
             rm.onclick = () => lobbyRemove(row.seat);
-            el.appendChild(rm);
+            colAction.appendChild(rm);
           }
+
+          el.appendChild(colName);
+          el.appendChild(colRole);
+          if (hasActionCol) el.appendChild(colAction);
           list.appendChild(el);
         });
 
@@ -1356,6 +1556,9 @@
       function openInlineRename(rowEl, seat, currentName, onDone = null) {
         State.renamingSeat = seat;
         rowEl.innerHTML = '';
+        rowEl.style.display = 'flex';
+        rowEl.style.gridTemplateColumns = '';
+        rowEl.classList.add('items-center', 'gap-1.5');
         const inp = document.createElement('input');
         inp.type = 'text';
         inp.value = currentName || '';
@@ -1661,6 +1864,19 @@
           const el = $(id);
           if (el) el.disabled = !can;
         });
+        const tileBtn = $('act-desert-tile');
+        if (tileBtn && st) {
+          const me = myPlayer(st);
+          let placedEntry = null;
+          if (me && st.desertTiles) {
+            Object.entries(st.desertTiles).forEach(([k, t]) => {
+              if (t && t.playerId === me.id) placedEntry = { spaceIdx: Number(k), type: t.type };
+            });
+          }
+          tileBtn.innerHTML = placedEntry
+            ? `<span>${placedEntry.type === 'oasis' ? '📣' : '👎'}</span> Move Tile <span class="text-[10px] bg-black/25 px-1.5 py-0.5 rounded">S${placedEntry.spaceIdx + 1}</span>`
+            : '<span>📣</span> Cheer / Boo';
+        }
         if (!can) closeInlineTray();
       }
 
@@ -1718,10 +1934,22 @@
         const st = State.view && State.view.state;
         if (!st) return;
         const me = myPlayer(st);
-        const valid = validDesertSpaces(st, me ? me.id : '');
+        const myId = me ? me.id : '';
+        const valid = validDesertSpaces(st, myId);
+        let myTileSpace = null;
+        let myTileType = null;
+        Object.entries(st.desertTiles || {}).forEach(([k, t]) => {
+          if (t && t.playerId === myId) {
+            myTileSpace = Number(k);
+            myTileType = t.type;
+          }
+        });
+
         closeInlineTray();
         State.inlineMode = 'desert';
-        $('inline-tray-title').textContent = '🌴 Click a glowing space on the 3D board (or tap a chip)';
+        $('inline-tray-title').textContent = myTileSpace !== null
+          ? `📣 Move or flip your ${myTileType === 'oasis' ? 'Cheer (+1)' : 'Boo (−1)'} tile from S${myTileSpace + 1} — click a glowing space`
+          : '📣 Place Cheer (+1) or Boo (−1) — click a glowing space on the 3D board';
         const body = $('inline-tray-body');
         body.innerHTML = '';
 
@@ -1731,28 +1959,50 @@
           return;
         }
 
+        const spaceChips = [];
         const renderToggle = () => {
-          Scene3D.setPlacementMode(valid, State.desertType);
+          const selectable = valid.filter((s) => !(myTileSpace === s && myTileType === State.desertType));
+          Scene3D.setPlacementMode(selectable, State.desertType);
           bOasis.className = State.desertType === 'oasis'
             ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 text-white border-2 border-emerald-300'
             : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-stone-800 text-emerald-200 border border-emerald-500/30';
           bMirage.className = State.desertType === 'mirage'
             ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-rose-600 text-white border-2 border-rose-300'
             : 'px-3 py-1.5 rounded-xl text-xs font-bold bg-stone-800 text-rose-200 border border-rose-500/30';
+          spaceChips.forEach(({ s, btn }) => {
+            const sameNoOp = myTileSpace === s && myTileType === State.desertType;
+            btn.disabled = sameNoOp;
+            btn.className = sameNoOp
+              ? 'px-2 py-1 rounded-lg bg-stone-800/70 text-amber-200/40 font-mono text-[11px] font-bold border border-amber-500/15 cursor-not-allowed'
+              : (myTileSpace === s
+                ? 'px-2 py-1 rounded-lg bg-sky-500/30 hover:bg-sky-500/50 text-sky-100 font-mono text-[11px] font-bold border border-sky-300/60'
+                : 'px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/40 text-amber-100 font-mono text-[11px] font-bold border border-amber-400/30');
+            btn.title = sameNoOp ? 'Already placed here with this side' : (myTileSpace === s ? 'Flip side in place' : `Place on S${s + 1}`);
+          });
         };
 
         const bOasis = document.createElement('button');
         bOasis.type = 'button';
-        bOasis.textContent = '🌴 Oasis (+1)';
+        bOasis.textContent = '📣 Cheer (+1)';
         bOasis.onclick = () => { State.desertType = 'oasis'; renderToggle(); };
 
         const bMirage = document.createElement('button');
         bMirage.type = 'button';
-        bMirage.textContent = '🔥 Mirage (−1)';
+        bMirage.textContent = '👎 Boo (−1)';
         bMirage.onclick = () => { State.desertType = 'mirage'; renderToggle(); };
 
         body.appendChild(bOasis);
         body.appendChild(bMirage);
+
+        if (myTileSpace !== null && valid.includes(myTileSpace)) {
+          const flipTo = myTileType === 'oasis' ? 'mirage' : 'oasis';
+          const bFlip = document.createElement('button');
+          bFlip.type = 'button';
+          bFlip.className = 'px-2.5 py-1.5 rounded-xl text-xs font-bold bg-sky-600/85 hover:bg-sky-500 text-white border border-sky-300/60';
+          bFlip.textContent = `🔄 Flip S${myTileSpace + 1} → ${flipTo === 'oasis' ? 'Cheer' : 'Boo'}`;
+          bFlip.onclick = () => act({ type: 'DESERT_TILE', spaceIdx: myTileSpace, tileType: flipTo });
+          body.appendChild(bFlip);
+        }
 
         const sep = document.createElement('span');
         sep.className = 'w-px h-5 bg-amber-500/25 mx-0.5';
@@ -1761,10 +2011,10 @@
         valid.forEach((s) => {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = 'px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/40 text-amber-100 font-mono text-[11px] font-bold border border-amber-400/30';
-          b.textContent = `S${s + 1}`;
+          b.textContent = myTileSpace === s ? `S${s + 1}★` : `S${s + 1}`;
           b.onclick = () => act({ type: 'DESERT_TILE', spaceIdx: s, tileType: State.desertType });
           body.appendChild(b);
+          spaceChips.push({ s, btn: b });
         });
 
         renderToggle();
@@ -1838,20 +2088,6 @@
         $('outcome-banner').classList.add('hidden');
       }
 
-      function showLegOutcome(legNum, lines) {
-        if (State.outcomeTimeout) clearTimeout(State.outcomeTimeout);
-        $('outcome-icon').textContent = '🏜️';
-        $('outcome-title').textContent = `Leg ${legNum} Scored`;
-        $('outcome-subtitle').textContent = '5 pyramid tickets taken';
-        $('outcome-lines').innerHTML = (lines || []).map((l) => `<div>${esc(l)}</div>`).join('');
-        $('outcome-action-btn').classList.add('hidden');
-        $('outcome-admin-btn').classList.add('hidden');
-        $('outcome-banner').classList.remove('hidden');
-        State.outcomeTimeout = setTimeout(() => {
-          if (State.view && State.view.state.phase !== 'finished') hideOutcomeBanner();
-        }, 7000);
-      }
-
       function showRaceOutcome(st, view) {
         if (State.outcomeTimeout) { clearTimeout(State.outcomeTimeout); State.outcomeTimeout = null; }
         const standings = st.finalStandings || [];
@@ -1896,6 +2132,36 @@
          =================================================================== */
       let replayReqId = 0;
 
+      function renderReplayStandings(players, hostSid) {
+        const rHostSeat = primaryHostSeat(players, hostSid);
+        $('replay-standings').innerHTML = (players || []).map((p, i) => {
+          const seat = p.seat != null ? p.seat : i;
+          const ch = characterOf(seat);
+          const h = !p.isAI && seat === rHostSeat ? '👑 ' : '';
+          return `<div class="flex justify-between"><span style="color:${ch.color}">${h}${ch.icon} ${esc(p.name)}</span>
+            <span class="font-mono">${p.coins}💰 · 🎟${p.pyramidTickets || 0} · 🃏${p.raceCardsLeft == null ? 5 : p.raceCardsLeft}</span></div>`;
+        }).join('');
+      }
+
+      function updateReplayHudMeta(d) {
+        State.replay.seq = d.seq;
+        State.replay.last = d.lastSeq;
+        State.replay.firstSeq = d.firstSeq || 0;
+        State.replay.prunedBefore = d.prunedBefore || 0;
+        $('replay-game-id').textContent = d.state.label || d.tableId;
+        $('replay-counter').textContent = `${d.seq} / ${d.lastSeq}`;
+        $('replay-slider').min = String(d.firstSeq > 1 && d.prunedBefore ? d.firstSeq : 0);
+        $('replay-slider').max = String(d.lastSeq);
+        $('replay-slider').value = String(d.seq);
+        $('replay-meta').textContent = `Leg ${d.state.leg || 1} · Seq ${d.seq} / ${d.lastSeq}${d.prunedBefore ? ` (pruned < ${d.prunedBefore})` : ''}`;
+        $('replay-event-type').textContent = d.event ? d.event.type : 'START';
+        $('replay-checkpoints-badge').textContent = `${(d.checkpoints || []).length} ckpt`;
+        $('replay-bar-summary').textContent = d.event
+          ? `#${d.event.seq} ${d.event.type} — ${(d.state.logs && d.state.logs[0]) || ''}`
+          : 'Start of log';
+        $('replay-event-payload').textContent = d.event ? JSON.stringify(d.event.payload, null, 2) : '{}';
+      }
+
       async function loadReplay(seq) {
         if (!State.replay) return;
         const myReq = ++replayReqId;
@@ -1903,47 +2169,15 @@
           const d = await api(`api/admin/replay?table=${encodeURIComponent(State.replay.tableId)}&seq=${encodeURIComponent(seq)}`);
           if (!State.replay || myReq !== replayReqId) return;
           if (!Scene3D.ready) Scene3D.init();
-          State.replay.seq = d.seq;
-          State.replay.last = d.lastSeq;
-          $('replay-game-id').textContent = d.state.label || d.tableId;
-          $('replay-counter').textContent = `${d.seq} / ${d.lastSeq}`;
-          $('replay-slider').min = String(d.firstSeq > 1 && d.prunedBefore ? d.firstSeq : 0);
-          $('replay-slider').max = String(d.lastSeq);
-          $('replay-slider').value = String(d.seq);
-          $('replay-meta').textContent = `Leg ${d.state.leg || 1} · Seq ${d.seq} / ${d.lastSeq}${d.prunedBefore ? ` (pruned < ${d.prunedBefore})` : ''}`;
-          $('replay-event-type').textContent = d.event ? d.event.type : 'START';
-          $('replay-checkpoints-badge').textContent = `${(d.checkpoints || []).length} ckpt`;
-          $('replay-bar-summary').textContent = d.event
-            ? `#${d.event.seq} ${d.event.type} — ${(d.state.logs && d.state.logs[0]) || ''}`
-            : 'Start of log';
-          $('replay-event-payload').textContent = d.event ? JSON.stringify(d.event.payload, null, 2) : '{}';
+          updateReplayHudMeta(d);
+          State.replay.lastState = d.state;
+          State.setupDieSlot = 0;
+          State.setupAnimating = false;
           // Render the FULL 3D board + 3D characters + trays at this exact historical event!
           Scene3D.clearFlights();
           Scene3D.orbit.autoRotate = false;
-          const rHostSeat = primaryHostSeat(d.state.players, d.state.hostSid);
-          $('replay-standings').innerHTML = (d.state.players || []).map((p, i) => {
-            const seat = p.seat != null ? p.seat : i;
-            const ch = characterOf(seat);
-            const h = !p.isAI && seat === rHostSeat ? '👑 ' : '';
-            return `<div class="flex justify-between"><span style="color:${ch.color}">${h}${ch.icon} ${esc(p.name)}</span>
-              <span class="font-mono">${p.coins}💰 · 🎟${p.pyramidTickets || 0} · 🃏${p.raceCardsLeft == null ? 5 : p.raceCardsLeft}</span></div>`;
-          }).join('');
-          Scene3D.syncCamels(
-            d.state.stacks || Array.from({ length: 16 }, () => []),
-            true,
-            d.state.finishRunoff || [[], [], []],
-            d.state.crazyRunoff || [[], [], []]
-          );
-          Scene3D.syncTickets(d.state.pyramidTicketsLeft == null ? 5 : d.state.pyramidTicketsLeft);
-          Scene3D.syncDesertTiles(d.state.desertTiles || {}, d.state.players || []);
-          Scene3D.syncRolledDice(d.state.rolledDiceHistory || []);
-          Scene3D.syncLegBetStacks(d.state.legTiles || {});
-          Scene3D.syncFinishPiles((d.state.overallWinnerBets || []).length, (d.state.overallLoserBets || []).length);
-          if (d.state.players && d.state.players.length) {
-            Scene3D.syncPlayers(d.state.players, d.state.currentPlayerIdx, d.state.phase, d.state.desertTiles || {}, d.state.hostSid);
-          } else {
-            Scene3D.syncLobbySeats(d.state.seats || [], d.state.hostSid);
-          }
+          renderReplayStandings(d.state.players, d.state.hostSid);
+          syncVisualMirror(d.state, { instantCamels: true });
           Scene3D.onResize();
         } catch (err) {
           showToast(err.message, 'error');
@@ -1951,25 +2185,114 @@
         }
       }
 
-      function stopReplayPlay() {
-        if (State.replay && State.replay.timer) {
-          clearInterval(State.replay.timer);
-          State.replay.timer = null;
+      function stopReplayPlay({ snap = false } = {}) {
+        if (State.replay) {
+          State.replay.playing = false;
+          State.replay.playGen = (State.replay.playGen || 0) + 1;
         }
-        if (State.replay) State.replay.playing = false;
+        Scene3D.clearFlights();
+        State.setupDieSlot = 0;
+        State.setupAnimating = false;
+        if (snap && State.replay && State.replay.lastState) {
+          renderReplayStandings(State.replay.lastState.players, State.replay.lastState.hostSid);
+          syncVisualMirror(State.replay.lastState, { instantCamels: true });
+        }
         const btn = $('replay-play-btn');
         if (btn) btn.textContent = '▶ Play';
       }
 
-      function toggleReplayPlay() {
+      async function stepReplayAnimated(nextSeq, playGen) {
+        if (!State.replay || !State.replay.active || !State.replay.playing || State.replay.playGen !== playGen) return false;
+        const myReq = ++replayReqId;
+        let d;
+        try {
+          d = await api(`api/admin/replay?table=${encodeURIComponent(State.replay.tableId)}&seq=${encodeURIComponent(nextSeq)}`);
+        } catch (err) {
+          showToast(err.message, 'error');
+          stopReplayPlay({ snap: true });
+          return false;
+        }
+        if (!State.replay || !State.replay.active || !State.replay.playing || State.replay.playGen !== playGen || myReq !== replayReqId) {
+          return false;
+        }
+        if (!Scene3D.ready) Scene3D.init();
+        Scene3D.orbit.autoRotate = false;
+        updateReplayHudMeta(d);
+
+        const ev = d.event;
+        const canAnimate = !!(ev && ANIMATED_EVENT_TYPES.has(ev.type) && State.replay.lastState);
+
+        if (canAnimate) {
+          // Ensure visual mirror matches the pre-event state before playing the event's 3D animation
+          if (!State.visualStacks || !State.visualPlayers) {
+            syncVisualMirror(State.replay.lastState, { instantCamels: true });
+          }
+          await animateSingleEvent(ev, {
+            mode: 'replay',
+            currentPlayerIdx: d.state.currentPlayerIdx,
+            hostSid: d.state.hostSid,
+            keepSetupDice: ev.type === 'CAMEL_PLACED',
+            isCancelled: () => !State.replay || !State.replay.active || !State.replay.playing || State.replay.playGen !== playGen,
+            onPlayersUpdated: (pls) => renderReplayStandings(pls, d.state.hostSid)
+          });
+          if (!State.replay || !State.replay.active || !State.replay.playing || State.replay.playGen !== playGen) {
+            State.replay && (State.replay.lastState = d.state);
+            return false;
+          }
+          State.replay.lastState = d.state;
+          renderReplayStandings(d.state.players, d.state.hostSid);
+          // Reconcile exact authoritative post-event state (keep setup dice on rug while CAMEL_PLACED runs,
+          // and keep rebuilt ticket/leg-bet piles after LEG_SCORED until LEG_STARTED/RACE_SCORED!)
+          if (ev.type === 'CAMEL_PLACED') {
+            State.visualStacks = (d.state.stacks || Array.from({ length: 16 }, () => [])).map((a) => [...a]);
+            Scene3D.syncCamels(State.visualStacks, false, d.state.finishRunoff, d.state.crazyRunoff);
+          } else if (ev.type !== 'LEG_SCORED') {
+            syncVisualMirror(d.state, { instantCamels: false });
+          }
+          const pauseMs = ev.type === 'CAMEL_PLACED' ? 110 : (ev.type === 'LEG_STARTED' ? 280 : 220);
+          const kept = await Scene3D.cancellablePause(pauseMs);
+          return !!kept;
+        }
+
+        // Structural / lobby / start / reset event: clear any setup dice, snap cleanly, brief beat
+        State.setupDieSlot = 0;
+        State.setupAnimating = false;
+        State.replay.lastState = d.state;
+        renderReplayStandings(d.state.players, d.state.hostSid);
+        syncVisualMirror(d.state, { instantCamels: true });
+        const pauseMs = ev && ev.type === 'GAME_STARTED' ? 350 : 220;
+        const kept = await Scene3D.cancellablePause(pauseMs);
+        return !!kept;
+      }
+
+      async function runReplayLoop(playGen) {
+        while (State.replay && State.replay.active && State.replay.playing && State.replay.playGen === playGen) {
+          if (State.replay.seq >= State.replay.last) {
+            stopReplayPlay({ snap: true });
+            break;
+          }
+          const ok = await stepReplayAnimated(State.replay.seq + 1, playGen);
+          if (!ok) break;
+        }
+      }
+
+      async function toggleReplayPlay() {
         if (!State.replay) return;
-        if (State.replay.playing) { stopReplayPlay(); return; }
+        if (State.replay.playing) {
+          stopReplayPlay({ snap: true });
+          return;
+        }
+        // If currently at the end of the log, rewind to the start before playing!
+        if (State.replay.seq >= State.replay.last && State.replay.last > 0) {
+          const startSeq = (State.replay.firstSeq > 1 && State.replay.prunedBefore) ? State.replay.firstSeq : 0;
+          await loadReplay(startSeq);
+          if (!State.replay || !State.replay.active) return;
+        }
+        const playGen = (State.replay.playGen || 0) + 1;
+        State.replay.playGen = playGen;
         State.replay.playing = true;
         $('replay-play-btn').textContent = '⏸ Pause';
-        State.replay.timer = setInterval(async () => {
-          if (!State.replay || State.replay.seq >= State.replay.last) { stopReplayPlay(); return; }
-          await loadReplay(State.replay.seq + 1);
-        }, 750);
+        runReplayLoop(playGen);
       }
 
       async function openReplayFor(tableId) {
@@ -1984,9 +2307,11 @@
         $('game-hud').classList.add('hidden');
         $('game-hud').classList.remove('flex');
         $('replay-info-card').classList.add('hidden');
-        State.replay = { active: true, tableId, seq: 0, last: 0, playing: false, timer: null };
+        State.replay = { active: true, tableId, seq: 0, last: 0, firstSeq: 0, prunedBefore: 0, playing: false, playGen: 0, lastState: null };
         $('replay-hud').classList.remove('hidden');
         $('replay-hud').classList.add('flex');
+        const rsBtn = $('replay-sound-toggle');
+        if (rsBtn) rsBtn.textContent = SoundFX.enabled ? '🔊' : '🔇';
         Scene3D.onResize();
         Scene3D.resetCamera();
         await loadReplay('last');
@@ -2400,16 +2725,30 @@
           cam.classList.toggle('hidden', hidden);
           sbToggle.textContent = hidden ? '▸' : '▾';
         });
-        $('btn-sound-toggle').addEventListener('click', (e) => {
+        const syncSoundButtons = () => {
+          const icon = SoundFX.enabled ? '🔊' : '🔇';
+          const b1 = $('btn-sound-toggle');
+          const b2 = $('replay-sound-toggle');
+          if (b1) b1.textContent = icon;
+          if (b2) b2.textContent = icon;
+        };
+        $('btn-sound-toggle').addEventListener('click', () => {
           SoundFX.enabled = !SoundFX.enabled;
-          e.currentTarget.textContent = SoundFX.enabled ? '🔊' : '🔇';
+          syncSoundButtons();
         });
 
         // 3D History Scrubber
         $('close-replay-btn').addEventListener('click', closeReplay);
         $('replay-cam-reset').addEventListener('click', () => Scene3D.resetCamera());
+        const replaySoundBtn = $('replay-sound-toggle');
+        if (replaySoundBtn) {
+          replaySoundBtn.addEventListener('click', () => {
+            SoundFX.enabled = !SoundFX.enabled;
+            syncSoundButtons();
+          });
+        }
         $('replay-toggle-info').addEventListener('click', () => $('replay-info-card').classList.toggle('hidden'));
-        $('replay-first-btn').addEventListener('click', () => { stopReplayPlay(); loadReplay(0); });
+        $('replay-first-btn').addEventListener('click', () => { stopReplayPlay(); loadReplay((State.replay && State.replay.firstSeq > 1 && State.replay.prunedBefore) ? State.replay.firstSeq : 0); });
         $('replay-prev-btn').addEventListener('click', () => { stopReplayPlay(); if (State.replay) loadReplay(Math.max(0, State.replay.seq - 1)); });
         $('replay-play-btn').addEventListener('click', toggleReplayPlay);
         $('replay-next-btn').addEventListener('click', () => { stopReplayPlay(); if (State.replay) loadReplay(Math.min(State.replay.last, State.replay.seq + 1)); });

@@ -278,9 +278,9 @@
           <button id="close-rules-btn" type="button" class="px-2 py-0.5 rounded-lg bg-stone-800 text-xs text-amber-200">✕</button>
         </div>
         <div class="p-3.5 overflow-y-auto text-[11px] text-amber-100/85 space-y-2 leading-relaxed">
-          <p><strong class="text-amber-300">3D Board Actions:</strong> Click the <strong>Pyramid</strong> to shake, click any <strong>coloured card stack</strong> for a leg bet, or pick <strong>Oasis / Mirage</strong> and click a glowing space directly on the track!</p>
+          <p><strong class="text-amber-300">3D Board Actions:</strong> Click the <strong>Pyramid</strong> to shake, click any <strong>coloured card stack</strong> for a leg bet, or pick <strong>Cheer / Boo</strong> (or click your placed tile) to place, move, or flip on any glowing space!</p>
           <p><strong class="text-amber-300">Pyramid Tickets:</strong> 5 golden tickets sit beside the pyramid. Each shake takes 1 ticket (worth +1💰 at leg scoring). The leg ends when the 5th ticket is taken.</p>
-          <p><strong class="text-amber-300">Oasis (+1) &amp; Mirage / Boo (−1):</strong> Oasis pushes landing camels +1 space <em>on top</em>. Mirage pushes them −1 space <em>underneath</em> any camels there! Owner gets +1💰.</p>
+          <p><strong class="text-amber-300">Cheer (+1) &amp; Boo (−1) Tiles:</strong> Cheer pushes landing camels +1 space <em>on top</em>. Boo pushes them −1 space <em>underneath</em> any camels there! Owner gets +1💰 each time a camel lands on it, and may move or flip their tile on a later turn.</p>
           <p><strong class="text-amber-300">Crazy Camels &amp; Grey Die:</strong> Black &amp; White run backwards. If one carries racing camels, that one moves; if stacked together, the top one moves. Passing space 1 backwards ends the race!</p>
           <p><strong class="text-amber-300">Finish Cards:</strong> 5 cards per race — you may bet multiple cards on the same camel for Race Winner or Race Loser (8, 5, 3, 2, 1💰; wrong −1💰). Tied final coins share victory!</p>
           <p><strong class="text-amber-300">Presence &amp; Timer:</strong> 5s heartbeats show status on each 3D character. Disconnected players become bots automatically; stalled turns auto-play a random move.</p>
@@ -315,7 +315,7 @@
           <span>🎟️</span> Leg Bet
         </button>
         <button id="act-desert-tile" type="button" class="game-btn flex-1 min-w-[115px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-emerald-500 to-teal-700 flex items-center justify-center gap-1.5">
-          <span>🌴</span> Oasis / Mirage
+          <span>📣</span> Cheer / Boo
         </button>
         <button id="act-race-bet" type="button" class="game-btn flex-1 min-w-[110px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-purple-500 to-indigo-700 flex items-center justify-center gap-1.5">
           <span>🏆</span> Finish Bet
@@ -351,6 +351,7 @@
 
       <div class="desert-panel rounded-2xl px-2 py-1.5 flex items-center gap-1.5">
         <button id="replay-cam-reset" type="button" title="Reset Camera" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🎥</button>
+        <button id="replay-sound-toggle" type="button" title="Toggle Sound" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🔊</button>
         <button id="replay-toggle-info" type="button" class="px-2.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold">📋 Event</button>
         <button id="close-replay-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 text-xs font-bold border border-amber-400/40">
           ← Exit History

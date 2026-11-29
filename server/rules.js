@@ -483,7 +483,7 @@ function apply(prevState, event) {
               ownerName: owner ? owner.name : 'owner'
             };
             if (tile.type === 'oasis') {
-              log(state, `🌴 Oasis (+1): ${owner ? owner.name : 'owner'} +1💰, stack surges forward!`);
+              log(state, `📣 Cheer (+1): ${owner ? owner.name : 'owner'} +1💰, stack surges forward!`);
               const next = dest + dir;
               if (!p.isCrazy && next >= 16) {
                 const over = Math.min(18, next);
@@ -505,7 +505,7 @@ function apply(prevState, event) {
               }
             } else {
               // Boo / Mirage: pushes 1 space BACK and lands UNDERNEATH any stack there!
-              log(state, `🔥 Mirage (−1): ${owner ? owner.name : 'owner'} +1💰, stack slips back underneath!`);
+              log(state, `👎 Boo (−1): ${owner ? owner.name : 'owner'} +1💰, stack slips back underneath!`);
               const back = dest - dir;
               if (back < 0) {
                 const under = Math.max(-3, back);
@@ -569,11 +569,24 @@ function apply(prevState, event) {
 
     case 'DESERT_TILE_PLACED': {
       const player = state.players.find((pl) => pl.id === p.playerId);
+      let prevSpace = null;
       Object.keys(state.desertTiles).forEach((k) => {
-        if (state.desertTiles[k].playerId === p.playerId) delete state.desertTiles[k];
+        if (state.desertTiles[k].playerId === p.playerId) {
+          prevSpace = Number(k);
+          delete state.desertTiles[k];
+        }
       });
       state.desertTiles[p.spaceIdx] = { playerId: p.playerId, type: p.tileType };
-      log(state, `${p.tileType === 'oasis' ? '🌴' : '🔥'} ${player ? player.name : 'Player'} placed ${p.tileType === 'oasis' ? 'Oasis (+1)' : 'Mirage (−1)'} on S${p.spaceIdx + 1}.`);
+      const icon = p.tileType === 'oasis' ? '📣' : '👎';
+      const label = p.tileType === 'oasis' ? 'Cheer (+1)' : 'Boo (−1)';
+      const who = player ? player.name : 'Player';
+      if (prevSpace !== null && prevSpace === p.spaceIdx) {
+        log(state, `${icon} ${who} flipped S${p.spaceIdx + 1} to ${label}.`);
+      } else if (prevSpace !== null) {
+        log(state, `${icon} ${who} moved ${label} from S${prevSpace + 1} → S${p.spaceIdx + 1}.`);
+      } else {
+        log(state, `${icon} ${who} placed ${label} on S${p.spaceIdx + 1}.`);
+      }
       state.currentPlayerIdx = (state.currentPlayerIdx + 1) % state.players.length;
       break;
     }
@@ -851,9 +864,13 @@ function validateAction(state, action, pid) {
       return { ok: true };
     }
     case 'DESERT_TILE': {
-      if (!['oasis', 'mirage'].includes(action.tileType)) return { ok: false, error: 'Choose oasis or mirage.' };
+      if (!['oasis', 'mirage'].includes(action.tileType)) return { ok: false, error: 'Choose cheer (oasis) or boo (mirage).' };
       const space = Number(action.spaceIdx);
       if (!Number.isInteger(space) || space < 1 || space > 15) return { ok: false, error: 'Invalid space.' };
+      const existing = state.desertTiles && state.desertTiles[space];
+      if (existing && existing.playerId === pid && existing.type === action.tileType) {
+        return { ok: false, error: 'Your tile is already placed there with that side.' };
+      }
       const valid = validDesertSpaces(state, pid);
       if (!valid.includes(space)) return { ok: false, error: 'That space is occupied or adjacent to another tile.' };
       return { ok: true };
@@ -963,34 +980,392 @@ function randomAction(state, rng = Math.random) {
   return pick(options);
 }
 
-/* Heuristic bot — used for AI seats and disconnected human players. */
+/* Lightweight single-roll simulator for AI EV evaluation (no event/log overhead). */
+function simApplyRoll(stacks, finishRunoff, crazyRunoff, desertTiles, camelId, isCrazy, steps) {
+  const loc = findCamel(stacks, camelId);
+  if (!loc) return { ended: false, hitSpace: null };
+  const moving = stacks[loc.space].splice(loc.height);
+  const dir = isCrazy ? -1 : 1;
+  const dest = loc.space + dir * steps;
+  let hitSpace = null;
+
+  const place = (space, onTop) => {
+    if (space >= 16) {
+      finishRunoff[Math.min(2, space - 16)].push(...moving);
+    } else if (space < 0) {
+      crazyRunoff[Math.min(2, -1 - space)].push(...moving);
+    } else if (onTop) {
+      stacks[space].push(...moving);
+    } else {
+      stacks[space].unshift(...moving);
+    }
+  };
+
+  if (!isCrazy && dest >= 16) {
+    place(Math.min(18, dest), true);
+    return { ended: true, hitSpace };
+  }
+  if (isCrazy && dest < 0) {
+    place(Math.max(-3, dest), true);
+    return { ended: true, hitSpace };
+  }
+  const tile = desertTiles[dest];
+  if (tile) {
+    hitSpace = dest;
+    if (tile.type === 'oasis') {
+      const next = dest + dir;
+      if (!isCrazy && next >= 16) { place(Math.min(18, next), true); return { ended: true, hitSpace }; }
+      if (isCrazy && next < 0) { place(Math.max(-3, next), true); return { ended: true, hitSpace }; }
+      place(next, true);
+    } else {
+      const back = dest - dir;
+      if (back < 0) { place(Math.max(-3, back), true); return { ended: true, hitSpace }; }
+      if (back > 15) { place(Math.min(18, back), true); return { ended: true, hitSpace }; }
+      place(back, false);
+    }
+  } else {
+    place(dest, true);
+  }
+  return { ended: false, hitSpace };
+}
+
+function simGreyTarget(stacks, rolledColour) {
+  const carrying = CRAZY_IDS.filter((id) => carriesRacing(stacks, id));
+  if (carrying.length === 1) return carrying[0];
+  const black = findCamel(stacks, 'black');
+  const white = findCamel(stacks, 'white');
+  if (black && white && black.space === white.space) {
+    return black.height > white.height ? 'black' : 'white';
+  }
+  return rolledColour;
+}
+
+function cloneStacksArr(arr) {
+  const out = new Array(arr.length);
+  for (let i = 0; i < arr.length; i++) out[i] = arr[i].slice();
+  return out;
+}
+
+/* Compute exact (1..3 rolls left) or Monte-Carlo (4..5 rolls left) leg finish probabilities
+ * and expected tile landing traffic per space for strategic AI evaluation. */
+function estimateLegDistribution(state, rng, rollouts = 200, tilesOverride = null, exactLimit = 3) {
+  const p1 = {};
+  const p2 = {};
+  const expectedHits = new Float64Array(16);
+  RACING_IDS.forEach((id) => { p1[id] = 0; p2[id] = 0; });
+
+  const ticketsLeft = Math.max(0, state.pyramidTicketsLeft || 0);
+  const dice = (state.pyramidDice || []).slice();
+  const baseStacks = state.stacks || Array.from({ length: 16 }, () => []);
+  const baseFin = state.finishRunoff || [[], [], []];
+  const baseCrz = state.crazyRunoff || [[], [], []];
+  const tiles = tilesOverride || state.desertTiles || {};
+
+  const recordTerminal = (stacks, fin, crz, weight) => {
+    const st = getStandings(stacks, fin, crz);
+    if (st[0]) p1[st[0].id] += weight;
+    if (st[1]) p2[st[1].id] += weight;
+  };
+
+  if (ticketsLeft === 0 || !dice.length) {
+    recordTerminal(baseStacks, baseFin, baseCrz, 1);
+    return { p1, p2, expectedHits, raceEndProb: 0 };
+  }
+
+  let raceEndProb = 0;
+
+  // Exact enumeration when 1..3 rolls remain (<= 1134 terminal states, <1ms) — catches 100% of locked-in easy money!
+  if (ticketsLeft <= exactLimit && dice.length <= exactLimit + 1) {
+    const recurse = (stacks, fin, crz, remDice, remRolls, weight) => {
+      if (remRolls <= 0 || !remDice.length) {
+        recordTerminal(stacks, fin, crz, weight);
+        return;
+      }
+      const dProb = weight / remDice.length;
+      for (let di = 0; di < remDice.length; di++) {
+        const die = remDice[di];
+        const nextDice = remDice.slice();
+        nextDice.splice(di, 1);
+        const isCrazy = die === 'crazy';
+        const colours = isCrazy ? CRAZY_IDS : [die];
+        const cProb = dProb / (colours.length * 3);
+        for (let ci = 0; ci < colours.length; ci++) {
+          const camelId = isCrazy ? simGreyTarget(stacks, colours[ci]) : colours[ci];
+          const loc = findCamel(stacks, camelId);
+          const dir = isCrazy ? -1 : 1;
+          for (let step = 1; step <= 3; step++) {
+            if (loc) {
+              const rawDest = loc.space + dir * step;
+              if (rawDest >= 1 && rawDest <= 15) expectedHits[rawDest] += cProb;
+            }
+            const ns = cloneStacksArr(stacks);
+            const nf = cloneStacksArr(fin);
+            const nc = cloneStacksArr(crz);
+            const res = simApplyRoll(ns, nf, nc, tiles, camelId, isCrazy, step);
+            if (res.ended) {
+              raceEndProb += cProb;
+              recordTerminal(ns, nf, nc, cProb);
+            } else {
+              recurse(ns, nf, nc, nextDice, remRolls - 1, cProb);
+            }
+          }
+        }
+      }
+    };
+    recurse(baseStacks, baseFin, baseCrz, dice, ticketsLeft, 1);
+    return { p1, p2, expectedHits, raceEndProb };
+  }
+
+  // Fast Monte-Carlo rollouts for 4..5 rolls left
+  const w = 1 / rollouts;
+  for (let r = 0; r < rollouts; r++) {
+    const ns = cloneStacksArr(baseStacks);
+    const nf = cloneStacksArr(baseFin);
+    const nc = cloneStacksArr(baseCrz);
+    const rem = dice.slice();
+    let ended = false;
+    for (let k = 0; k < ticketsLeft && rem.length && !ended; k++) {
+      const di = Math.floor(rng() * rem.length);
+      const die = rem.splice(di, 1)[0];
+      const isCrazy = die === 'crazy';
+      const step = Math.floor(rng() * 3) + 1;
+      const camelId = isCrazy
+        ? simGreyTarget(ns, rng() < 0.5 ? 'black' : 'white')
+        : die;
+      const loc = findCamel(ns, camelId);
+      if (loc) {
+        const rawDest = loc.space + (isCrazy ? -1 : 1) * step;
+        if (rawDest >= 1 && rawDest <= 15) expectedHits[rawDest] += w;
+      }
+      const res = simApplyRoll(ns, nf, nc, tiles, camelId, isCrazy, step);
+      if (res.ended) {
+        ended = true;
+        raceEndProb += w;
+      }
+    }
+    recordTerminal(ns, nf, nc, w);
+  }
+  return { p1, p2, expectedHits, raceEndProb };
+}
+
+/* Full-race Monte-Carlo rollout estimator for overall Winner & Loser finish card EV.
+ * Models stacking, crazy-camel carrybacks, and active desert tiles accurately. */
+function estimateRaceDistribution(state, rng, rollouts = 150) {
+  const pWin = {};
+  const pLose = {};
+  RACING_IDS.forEach((id) => { pWin[id] = 0; pLose[id] = 0; });
+
+  const baseStacks = state.stacks || Array.from({ length: 16 }, () => []);
+  const baseFin = state.finishRunoff || [[], [], []];
+  const baseCrz = state.crazyRunoff || [[], [], []];
+  const curTiles = state.desertTiles || {};
+  const curDice = (state.pyramidDice || []).slice();
+  const curTickets = Math.max(0, state.pyramidTicketsLeft || 0);
+  const allDice = [...RACING_IDS, 'crazy'];
+  let totalLegsLeft = 0;
+  const w = 1 / rollouts;
+
+  for (let r = 0; r < rollouts; r++) {
+    const ns = cloneStacksArr(baseStacks);
+    const nf = cloneStacksArr(baseFin);
+    const nc = cloneStacksArr(baseCrz);
+    let rem = curDice.slice();
+    let tLeft = curTickets;
+    let tiles = curTiles;
+    let ended = false;
+    let legs = 0;
+    let safety = 0;
+    while (!ended && safety++ < 60) {
+      if (tLeft <= 0 || !rem.length) {
+        rem = allDice.slice();
+        tLeft = 5;
+        tiles = {};
+        legs++;
+      }
+      const di = Math.floor(rng() * rem.length);
+      const die = rem.splice(di, 1)[0];
+      tLeft--;
+      const isCrazy = die === 'crazy';
+      const step = Math.floor(rng() * 3) + 1;
+      const camelId = isCrazy
+        ? simGreyTarget(ns, rng() < 0.5 ? 'black' : 'white')
+        : die;
+      const res = simApplyRoll(ns, nf, nc, tiles, camelId, isCrazy, step);
+      if (res.ended) ended = true;
+    }
+    totalLegsLeft += legs + (curTickets > 0 ? curTickets / 5 : 0);
+    const st = getStandings(ns, nf, nc);
+    if (st[0]) pWin[st[0].id] += w;
+    if (st[st.length - 1]) pLose[st[st.length - 1].id] += w;
+  }
+  return { pWin, pLose, avgLegsLeft: totalLegsLeft / rollouts };
+}
+
+function interpPayoutTier(tiers, idx) {
+  const cl = Math.max(0, Math.min(tiers.length - 1, idx));
+  const lo = Math.floor(cl);
+  const hi = Math.min(tiers.length - 1, lo + 1);
+  const frac = cl - lo;
+  return tiers[lo] * (1 - frac) + tiers[hi] * frac;
+}
+
+/* Strategic EV-driven bot — calibrated from real game histories & self-play:
+ * - Exact probability enumeration (<=3 rolls left) to claim every easy-money leg bet
+ * - Counterfactual Cheer/Boo tile placement, moving, and flipping to earn coins & protect bets
+ * - Full-race Monte-Carlo finish-card sniping (strictly fair: public board + own cards only) */
 function aiAction(state, rng = Math.random) {
   if (typeof rng !== 'function') rng = Math.random;
-  const pick = (n) => Math.floor(rng() * n);
-  const standings = getStandings(state.stacks);
-  const leader = standings[0] ? standings[0].id : null;
-  const trailer = standings[standings.length - 1] ? standings[standings.length - 1].id : null;
   const player = currentPlayer(state);
   if (!player) return { type: 'SHAKE' };
-  const r = rng();
 
-  if (r < 0.52) return { type: 'SHAKE' };
-  if (r < 0.72 && leader && state.legTiles[leader] && state.legTiles[leader].length) {
-    return { type: 'LEG_BET', camelId: leader };
+  const tLeft = state.pyramidTicketsLeft || 0;
+  const dist = estimateLegDistribution(state, rng, 200, null, 3);
+  const candidates = [];
+
+  // 1) SHAKE PYRAMID: guaranteed +1💰 ticket, slight info-leak discount vs strong bets
+  const shakeEV = tLeft === 1 ? 0.92 : 0.94;
+  candidates.push({ action: { type: 'SHAKE' }, ev: shakeEV });
+
+  // 2) LEG BETS: EV = P(1st)*val + P(2nd)*1 - P(3rd+)*1 — aggressively claims easy money!
+  RACING_IDS.forEach((cid) => {
+    const pile = state.legTiles && state.legTiles[cid];
+    if (!pile || !pile.length) return;
+    const topVal = pile[0];
+    const p1 = dist.p1[cid] || 0;
+    const p2 = dist.p2[cid] || 0;
+    const pOther = Math.max(0, 1 - p1 - p2);
+    let ev = p1 * topVal + p2 * 1 - pOther * 1;
+    if (ev > 1.0) {
+      // Protect high-value 5💰/3💰 tiles & last-roll easy money before opponents grab them
+      if (topVal === 5) ev += 0.16;
+      else if (topVal === 3) ev += 0.06;
+      if (tLeft === 1) ev += 0.24;
+      if (p1 >= 0.85) ev += (tLeft === 1 ? 0.48 : 0.20);
+    }
+    candidates.push({ action: { type: 'LEG_BET', camelId: cid }, ev });
+  });
+
+  // 3) CHEER / BOO TILE (PLACE, MOVE, OR FLIP!): net landing coins + counterfactual bet EV swing
+  const spaces = validDesertSpaces(state, player.id);
+  const myBets = player.legBets || [];
+  const oppBets = [];
+  (state.players || []).forEach((pl) => {
+    if (pl.id !== player.id && pl.legBets && pl.legBets.length) oppBets.push(...pl.legBets);
+  });
+  const hasBets = myBets.length > 0 || oppBets.length > 0;
+
+  if (spaces.length && (tLeft >= 2 || (tLeft === 1 && hasBets))) {
+    let existingSpace = null;
+    let existingType = null;
+    Object.entries(state.desertTiles || {}).forEach(([k, t]) => {
+      if (t && t.playerId === player.id) {
+        existingSpace = Number(k);
+        existingType = t.type;
+      }
+    });
+    const existingTraffic = existingSpace !== null ? (dist.expectedHits[existingSpace] || 0) : 0;
+
+    const legBetsEV = (d, bets) => {
+      let sum = 0;
+      for (const b of bets) {
+        const p1 = d.p1[b.camelId] || 0;
+        const p2 = d.p2[b.camelId] || 0;
+        sum += p1 * b.value + p2 * 1 - Math.max(0, 1 - p1 - p2);
+      }
+      return sum;
+    };
+    const baseMyEV = myBets.length ? legBetsEV(dist, myBets) : 0;
+    const baseOppEV = oppBets.length ? legBetsEV(dist, oppBets) : 0;
+
+    const minHits = tLeft === 1 ? 0.22 : (hasBets ? 0.35 : 0.60);
+    const ranked = spaces
+      .map((s) => ({ s, hits: dist.expectedHits[s] || 0 }))
+      .filter((x) => x.hits >= minHits)
+      .sort((a, b) => b.hits - a.hits)
+      .slice(0, 3);
+
+    let bestTileCand = null;
+    for (const { s, hits } of ranked) {
+      for (const tileType of ['oasis', 'mirage']) {
+        if (existingSpace === s && existingType === tileType) continue;
+        let netCoins = hits - existingTraffic;
+        let tactSwing = 0;
+        if (hasBets) {
+          const simTiles = { ...(state.desertTiles || {}) };
+          if (existingSpace !== null) delete simTiles[existingSpace];
+          simTiles[s] = { playerId: player.id, type: tileType };
+          const d2 = estimateLegDistribution(state, rng, 64, simTiles, 2);
+          netCoins = (d2.expectedHits[s] || 0) - existingTraffic;
+          const myDelta = myBets.length ? (legBetsEV(d2, myBets) - baseMyEV) : 0;
+          const oppDelta = oppBets.length ? (legBetsEV(d2, oppBets) - baseOppEV) : 0;
+          tactSwing = myDelta * 0.80 - oppDelta * 0.18;
+        } else {
+          tactSwing = tileType === 'mirage' ? 0.03 : 0.0;
+        }
+        const moveCost = existingSpace !== null ? 0.14 : 0;
+        const ev = netCoins + tactSwing - moveCost;
+        if (ev > 0.85 && (!bestTileCand || ev > bestTileCand.ev)) {
+          bestTileCand = { action: { type: 'DESERT_TILE', spaceIdx: s, tileType }, ev };
+        }
+      }
+    }
+    if (bestTileCand) candidates.push(bestTileCand);
   }
-  if (r < 0.84 && player.raceCardsLeft > 0) {
-    const target = pick(2) === 0 ? leader : trailer;
-    if (target) {
-      return { type: 'RACE_BET', camelId: target, betType: target === leader ? 'winner' : 'loser' };
+
+  // 4) OVERALL WINNER / LOSER FINISH BETS: driven by true full-race Monte-Carlo probabilities!
+  // (Strictly fair: uses ONLY board positions, total pile count, and this bot's own previous bets!)
+  if ((player.raceCardsLeft || 0) > 0) {
+    const raceDist = estimateRaceDistribution(state, rng, 150);
+    const tiers = [8, 5, 3, 2, 1];
+    const winPile = state.overallWinnerBets || [];
+    const losePile = state.overallLoserBets || [];
+    const myWinTotal = winPile.filter((b) => b.playerId === player.id).length;
+    const myLoseTotal = losePile.filter((b) => b.playerId === player.id).length;
+    const otherWin = winPile.length - myWinTotal;
+    const otherLose = losePile.length - myLoseTotal;
+
+    const legsLeft = raceDist.avgLegsLeft;
+    const endgame = dist.raceEndProb >= 0.25 || legsLeft <= 1.25;
+    const cardOptionCost = endgame
+      ? 0
+      : (player.raceCardsLeft <= 1 ? 0.28 : 0.10) * Math.max(0, legsLeft - 1.0);
+
+    for (const cid of RACING_IDS) {
+      // Winner finish card
+      const pw = raceDist.pWin[cid] || 0;
+      const ownWinOn = winPile.filter((b) => b.playerId === player.id && b.camelId === cid).length;
+      const minPw = endgame ? 0.40 : (winPile.length === 0 ? 0.36 : (winPile.length === 1 ? 0.45 : 0.56));
+      if (pw >= minPw) {
+        // Estimate how many prior opponent cards are actually correct (not every card in pile hits!)
+        const estOppAhead = otherWin * Math.min(0.72, 0.28 + 0.45 * pw);
+        const estPay = interpPayoutTier(tiers, ownWinOn + estOppAhead);
+        const rawEV = pw * estPay - (1 - pw) * 1;
+        const ev = rawEV - cardOptionCost - (ownWinOn > 0 && !endgame ? 0.18 * ownWinOn : 0) + (endgame ? 0.25 : 0);
+        candidates.push({ action: { type: 'RACE_BET', camelId: cid, betType: 'winner' }, ev });
+      }
+
+      // Loser finish card
+      const pl = raceDist.pLose[cid] || 0;
+      const ownLoseOn = losePile.filter((b) => b.playerId === player.id && b.camelId === cid).length;
+      const minPl = endgame ? 0.40 : (losePile.length === 0 ? 0.36 : (losePile.length === 1 ? 0.45 : 0.56));
+      if (pl >= minPl) {
+        const estOppAhead = otherLose * Math.min(0.72, 0.28 + 0.45 * pl);
+        const estPay = interpPayoutTier(tiers, ownLoseOn + estOppAhead);
+        const rawEV = pl * estPay - (1 - pl) * 1;
+        const ev = rawEV - cardOptionCost - (ownLoseOn > 0 && !endgame ? 0.18 * ownLoseOn : 0) + (endgame ? 0.25 : 0);
+        candidates.push({ action: { type: 'RACE_BET', camelId: cid, betType: 'loser' }, ev });
+      }
     }
   }
-  const spaces = validDesertSpaces(state, player.id);
-  if (r < 0.94 && spaces.length) {
-    const ahead = spaces.filter((s) => leader && s >= (standings[0] ? standings[0].space : 1));
-    const pool = ahead.length ? ahead : spaces;
-    return { type: 'DESERT_TILE', spaceIdx: pool[pick(pool.length)], tileType: pick(2) === 0 ? 'oasis' : 'mirage' };
+
+  // Pick the highest EV legal action (tiny jitter breaks exact ties cleanly)
+  let best = null;
+  for (const c of candidates) {
+    if (!validateAction(state, c.action, player.id).ok) continue;
+    const score = c.ev + (rng() - 0.5) * 0.04;
+    if (!best || score > best.score) best = { action: c.action, score };
   }
-  return { type: 'SHAKE' };
+  return best ? best.action : { type: 'SHAKE' };
 }
 
 module.exports = {

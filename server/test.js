@@ -368,4 +368,74 @@ function startState() {
   console.log('ok — initial camel positions emitted & replayed as individual CAMEL_PLACED events');
 }
 
+/* ---------------- 10. Cheer/Boo tile move, flip, coin payout & strategic AI --- */
+{
+  let s = startState().state;
+  s.stacks = Array.from({ length: 16 }, () => []);
+  s.stacks[1] = ['blue'];
+  s.stacks[2] = ['green', 'yellow'];
+  s.stacks[3] = ['purple', 'red'];
+  s.stacks[14] = ['black'];
+  s.stacks[15] = ['white'];
+  s.currentPlayerIdx = 0;
+
+  // Place Cheer on S6 (idx 5)
+  assert.strictEqual(rules.validateAction(s, { type: 'DESERT_TILE', spaceIdx: 5, tileType: 'oasis' }, 'p1').ok, true);
+  s = rules.apply(s, rules.actionToEvent(s, { type: 'DESERT_TILE', spaceIdx: 5, tileType: 'oasis' }, 'p1'));
+  assert.deepStrictEqual(s.desertTiles[5], { playerId: 'p1', type: 'oasis' });
+
+  // Same space + same side is a no-op and rejected
+  s.currentPlayerIdx = 0;
+  assert.strictEqual(rules.validateAction(s, { type: 'DESERT_TILE', spaceIdx: 5, tileType: 'oasis' }, 'p1').ok, false, 'no-op tile placement must be rejected');
+
+  // Flipping in place (oasis -> mirage on S6) is allowed
+  assert.strictEqual(rules.validateAction(s, { type: 'DESERT_TILE', spaceIdx: 5, tileType: 'mirage' }, 'p1').ok, true, 'flipping own tile in place must be allowed');
+  s = rules.apply(s, rules.actionToEvent(s, { type: 'DESERT_TILE', spaceIdx: 5, tileType: 'mirage' }, 'p1'));
+  assert.deepStrictEqual(s.desertTiles[5], { playerId: 'p1', type: 'mirage' });
+
+  // Moving to another valid space (S6 -> S7, idx 6) clears old space and places on new space
+  s.currentPlayerIdx = 0;
+  assert.strictEqual(rules.validateAction(s, { type: 'DESERT_TILE', spaceIdx: 6, tileType: 'oasis' }, 'p1').ok, true, 'moving own tile to a new space must be allowed');
+  s = rules.apply(s, rules.actionToEvent(s, { type: 'DESERT_TILE', spaceIdx: 6, tileType: 'oasis' }, 'p1'));
+  assert.strictEqual(s.desertTiles[5], undefined, 'old tile space must be cleared after move');
+  assert.deepStrictEqual(s.desertTiles[6], { playerId: 'p1', type: 'oasis' });
+
+  // Camel landing on Cheer gives owner +1 coin
+  const coinsBefore = s.players[0].coins;
+  s = rules.apply(s, {
+    type: 'PYRAMID_SHAKEN',
+    payload: { playerId: 'p2', dieType: 'red', camelId: 'red', steps: 3, isCrazy: false, dieColorHex: 0xdc2626 }
+  });
+  assert.strictEqual(s.players[0].coins, coinsBefore + 1, 'landing on Cheer tile must award owner +1 coin');
+
+  // Strategic AI: 1 roll left, blue is locked into 1st place mid-race (already rolled, unreachable) -> MUST claim 5-coin easy money leg bet!
+  const easy = startState().state;
+  easy.stacks = Array.from({ length: 16 }, () => []);
+  easy.stacks[6] = ['blue'];
+  easy.stacks[2] = ['green', 'yellow', 'purple', 'red'];
+  easy.stacks[14] = ['black'];
+  easy.stacks[15] = ['white'];
+  easy.pyramidDice = ['green', 'crazy'];
+  easy.pyramidTicketsLeft = 1;
+  easy.currentPlayerIdx = 2; // ai-2
+  const aiPick = rules.aiAction(easy, mulberry32(99));
+  assert.deepStrictEqual(aiPick, { type: 'LEG_BET', camelId: 'blue' }, 'AI must claim locked-in 5-coin easy money leg bet');
+
+  // Strategic AI: late race breakaway with leg bets gone -> snipes overall WINNER card!
+  const fin = startState().state;
+  fin.stacks = Array.from({ length: 16 }, () => []);
+  fin.stacks[14] = ['blue'];
+  fin.stacks[5] = ['green', 'yellow', 'purple', 'red'];
+  fin.stacks[13] = ['black'];
+  fin.stacks[12] = ['white'];
+  fin.legTiles = { blue: [], green: [2], yellow: [2], purple: [2], red: [2] };
+  fin.pyramidDice = ['blue', 'green'];
+  fin.pyramidTicketsLeft = 2;
+  fin.currentPlayerIdx = 2;
+  const finPick = rules.aiAction(fin, mulberry32(101));
+  assert.deepStrictEqual(finPick, { type: 'RACE_BET', camelId: 'blue', betType: 'winner' }, 'AI must snipe high-EV overall winner card on a runaway leader');
+
+  console.log('ok — Cheer/Boo tile move/flip/payout & strategic EV-driven AI');
+}
+
 console.log('ALL TESTS PASSED');
