@@ -861,16 +861,27 @@ async function route(req, res, pathname, query) {
     if (!adminSession(req)) return sendJson(res, 401, { error: 'Admin login required.' });
     const body = await readBody(req);
     const name = sanitizeName(body.name) || 'Host';
+    const seatCount = Math.max(rules.SEAT_COUNT_MIN, Math.min(rules.SEAT_COUNT_MAX, Number(body.seats) || 4));
+    const robotCount = Math.max(0, Math.min(seatCount - 1, Number(body.robots) || 0));
+
+    if (store.load(HOUSE_ID)) {
+      return sendJson(res, 409, { error: 'A game already exists — delete it or open a new round.' });
+    }
     const existing = playerSession(req);
     const sid = existing && existing.sid ? existing.sid : crypto.randomBytes(9).toString('hex');
 
-    if (!store.load(HOUSE_ID)) {
-      store.createHouse(HOUSE_ID);
-    store.audit('game_created', { tableId: HOUSE_ID });
+    store.createHouse(HOUSE_ID);
+    store.audit('game_created', { tableId: HOUSE_ID, seats: seatCount, robots: robotCount });
+    append(HOUSE_ID, {
+      type: 'PLAYER_JOINED',
+      payload: { seat: 0, sid, pid: `p-0-${crypto.randomBytes(3).toString('hex')}`, name }
+    }, sid);
+    // Seat 1..n: the chosen number of robots first, then open human seats.
+    for (let seat = 1; seat < seatCount; seat++) {
       append(HOUSE_ID, {
-        type: 'PLAYER_JOINED',
-        payload: { seat: 0, sid, pid: `p-0-${crypto.randomBytes(3).toString('hex')}`, name }
-      }, sid);
+        type: 'SEAT_ADDED',
+        payload: { seat, kind: seat <= robotCount ? 'ai' : 'human', name: '' }
+      }, 'admin');
     }
     setCookie(res, 'camelup_v2_player', sign({ sid, tableId: HOUSE_ID, iat: Date.now() }), { secure: isSecure(req) });
     return sendJson(res, 200, { ...viewFor(HOUSE_ID, sid), created: true });

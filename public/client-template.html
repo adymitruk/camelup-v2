@@ -87,9 +87,10 @@
           class="w-full px-4 py-3 mb-4 rounded-xl bg-stone-950/90 border border-amber-500/35 text-amber-100 placeholder-amber-200/30 text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25" />
 
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Pick your seat</span>
+          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Pick your character</span>
           <span id="seat-availability" class="text-[11px] text-amber-200/60"></span>
         </div>
+        <div class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1.5">Choose your character</div>
         <div id="seat-grid" class="grid grid-cols-2 gap-2 mb-4"></div>
 
         <button id="watch-btn" type="button" class="w-full mt-2 py-2.5 rounded-xl font-semibold text-xs text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 hidden">
@@ -194,12 +195,28 @@
           <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🐪</span> Game</h3>
 
           <div id="admin-game-none">
-            <p class="text-xs text-amber-200/70 mb-3">No table yet. Create one, then add human and robot seats in the lobby.</p>
-            <div class="flex gap-2">
-              <input id="admin-host-name" type="text" value="Host" maxlength="16"
-                class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
-              <button id="admin-create-game" type="button" class="game-btn px-4 py-2 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">Create game</button>
+            <p class="text-xs text-amber-200/70 mb-3">Pick the table size. You take the first character; the rest are chosen by whoever opens the link.</p>
+            <input id="admin-host-name" type="text" value="Host" maxlength="16" placeholder="Your name"
+              class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400 mb-2" />
+            <div class="grid grid-cols-2 gap-2 mb-3">
+              <div class="bg-black/30 rounded-xl p-2.5 border border-amber-500/20">
+                <div class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1">Players</div>
+                <div class="flex items-center justify-between gap-2">
+                  <button id="seats-minus" type="button" class="w-8 h-8 rounded-lg bg-stone-800 text-amber-200 text-lg leading-none">−</button>
+                  <span id="seats-value" class="font-mono text-lg font-bold text-amber-200">4</span>
+                  <button id="seats-plus" type="button" class="w-8 h-8 rounded-lg bg-amber-500/25 text-amber-100 text-lg leading-none">+</button>
+                </div>
+              </div>
+              <div class="bg-black/30 rounded-xl p-2.5 border border-amber-500/20">
+                <div class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1">Robots</div>
+                <div class="flex items-center justify-between gap-2">
+                  <button id="robots-minus" type="button" class="w-8 h-8 rounded-lg bg-stone-800 text-amber-200 text-lg leading-none">−</button>
+                  <span id="robots-value" class="font-mono text-lg font-bold text-amber-200">1</span>
+                  <button id="robots-plus" type="button" class="w-8 h-8 rounded-lg bg-amber-500/25 text-amber-100 text-lg leading-none">+</button>
+                </div>
+              </div>
             </div>
+            <button id="admin-create-game" type="button" class="game-btn w-full py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">Create game</button>
           </div>
 
           <div id="admin-game-exists" class="hidden">

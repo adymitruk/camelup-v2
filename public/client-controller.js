@@ -55,6 +55,14 @@
       const camelOf = (id) => CAMELS.find((c) => c.id === id) || CAMELS[0];
       const SEAT_ICONS = ['🧭', '🦅', '🐍', '⚱️', '👑', '🏺', '🔥', '🌙'];
       const PLAYER_COLORS = ['#f59e0b', '#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#fbbf24'];
+      const CHARACTERS = [
+        { name: 'Explorer', icon: '🧭' },
+        { name: 'Falcon', icon: '🦅' },
+        { name: 'Cobra', icon: '🐍' },
+        { name: 'Scribe', icon: '⚱️' },
+        { name: 'Pharaoh', icon: '👑' }
+      ];
+      const characterOf = (seat) => CHARACTERS[seat % CHARACTERS.length];
       const playerColor = (idx) => PLAYER_COLORS[idx % PLAYER_COLORS.length];
 
 /*__SOUNDFX__*/
@@ -75,6 +83,8 @@
         lastHistory: 0,
         sceneReady: false,
         finishedShown: false,
+        createSeats: 4,
+        createRobots: 1,
         lastMoveId: 0,
         cardCounts: null,
         replay: null
@@ -126,7 +136,16 @@
         bindUI();
         $('player-name-input').value = localStorage.getItem('camelup_v2_name') || 'Explorer';
         try {
-          enterTable(await api('api/state'));
+          const view = await api('api/state');
+          const seated = view.you && (view.you.seats || []).length > 0;
+          if (!seated) {
+            // A stale cookie (or a table that was recreated) has no character:
+            // ask for one instead of dropping into somebody else's lobby.
+            if (view.you && view.you.spectating && view.phase !== 'lobby') { enterTable(view); return; }
+            await showJoin();
+            return;
+          }
+          enterTable(view);
           return;
         } catch (err) {
           if (err.status !== 401) console.warn('state probe failed', err.message);
@@ -161,31 +180,40 @@
       }
 
       function renderJoin(house) {
-        const seats = house.seats.filter((row) => row.kind === 'human').sort((a, b) => a.seat - b.seat);
-        const open = seats.filter((row) => !row.name);
+        const rows = [...house.seats].sort((a, b) => a.seat - b.seat);
+        const free = rows.filter((row) => row.kind === 'human' && !row.name);
 
         $('gate-subtitle').textContent = house.phase === 'lobby'
-          ? 'Pick an open seat'
+          ? 'Choose your character'
           : (house.phase === 'playing' ? 'Race in progress' : 'Race finished');
         $('invite-banner').classList.remove('hidden');
-        $('invite-label').textContent = `${house.seatCount} seats · ${house.aiCount} robot${house.aiCount === 1 ? '' : 's'}`;
+        // seatCount counts every seat (humans + robots); aiCount is the robots.
+        $('invite-label').textContent = `${rows.length} characters · ${house.aiCount} robot${house.aiCount === 1 ? '' : 's'}`;
 
-        let free = 0;
         const grid = $('seat-grid');
         grid.innerHTML = '';
-        seats.forEach((row) => {
+        rows.forEach((row) => {
+          const character = characterOf(row.seat);
+          const colour = playerColor(row.seat);
           const btn = document.createElement('button');
           btn.type = 'button';
-          if (row.name) {
-            btn.className = 'seat-btn taken w-full px-3 py-2.5 rounded-xl bg-black/30 border border-amber-500/15 text-left';
+          const base = 'seat-btn w-full px-3 py-2.5 rounded-xl text-left border transition';
+          if (row.kind === 'ai') {
+            btn.className = `${base} bg-black/25 border-white/5 opacity-60`;
             btn.disabled = true;
-            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/60">Seat ${row.seat + 1}</div>
-              <div class="text-xs font-semibold text-amber-100/70 truncate">${esc(row.name)}</div>`;
+            btn.innerHTML = `<div class="flex items-center justify-between text-[10px] uppercase tracking-wider" style="color:${colour}">
+                <span>${character.icon} ${character.name}</span><span>🤖</span></div>
+              <div class="text-xs font-semibold text-amber-100/60">Robot</div>`;
+          } else if (row.name) {
+            btn.className = `${base} bg-black/30 border-amber-500/10`;
+            btn.disabled = true;
+            btn.innerHTML = `<div class="flex items-center justify-between text-[10px] uppercase tracking-wider" style="color:${colour}">
+                <span>${character.icon} ${character.name}</span><span>taken</span></div>
+              <div class="text-xs font-semibold text-amber-100/60 truncate">${esc(row.name)}</div>`;
           } else {
-            free += 1;
-            btn.className = 'seat-btn w-full px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-left';
-            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/70">Seat ${row.seat + 1}</div>
-              <div class="text-sm font-bold text-amber-100">${SEAT_ICONS[row.seat % SEAT_ICONS.length]} Open</div>`;
+            btn.className = `${base} bg-amber-500/10 hover:bg-amber-500/25 border-amber-400/30`;
+            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider" style="color:${colour}">${character.icon} ${character.name}</div>
+              <div class="text-sm font-bold text-amber-100">Choose</div>`;
             btn.dataset.seat = String(row.seat);
             btn.addEventListener('click', () => {
               grid.querySelectorAll('.seat-btn').forEach((b) => b.classList.remove('mine'));
@@ -196,10 +224,12 @@
           grid.appendChild(btn);
         });
         State.chosenSeat = undefined;
-        $('seat-availability').textContent = `${free} open seat${free === 1 ? '' : 's'}`;
+        $('seat-availability').textContent = free.length
+          ? `${free.length} character${free.length === 1 ? '' : 's'} left`
+          : 'No characters left';
 
         const joinable = house.phase === 'lobby';
-        $('join-btn').disabled = !joinable || free === 0;
+        $('join-btn').disabled = !joinable || free.length === 0;
         const watch = $('watch-btn');
         if (watch) {
           const canWatch = house.phase !== 'lobby';
@@ -217,13 +247,13 @@
           };
         }
         if (house.phase === 'playing') {
-          $('join-error').textContent = 'The race is running — ask the host to open a new round.';
+          $('join-error').textContent = 'The race is running — you can watch, or take a character next round.';
           $('join-error').classList.remove('hidden');
         } else if (house.phase === 'finished') {
           $('join-error').textContent = 'This race finished — the host can open a new round.';
           $('join-error').classList.remove('hidden');
-        } else if (free === 0) {
-          $('join-error').textContent = 'No open seat — ask the host to add one.';
+        } else if (free.length === 0) {
+          $('join-error').textContent = 'Every character is taken — ask the host for a bigger table.';
           $('join-error').classList.remove('hidden');
         } else {
           $('join-error').classList.add('hidden');
@@ -503,7 +533,7 @@
             row.innerHTML = `<div class="flex items-center justify-between gap-1">
                 <span class="flex items-center gap-1 min-w-0">
                   <span class="w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
-                  <span class="text-[11px] font-semibold truncate" style="color:${colour}">${esc(p.name)}${p.isAI ? ' 🤖' : ''}</span>
+                  <span class="text-[11px] font-semibold truncate" style="color:${colour}">${characterOf(p.seat || idx).icon} ${esc(p.name)}${p.isAI ? ' 🤖' : ''}</span>
                 </span>
                 <span class="text-[11px] font-mono text-amber-200">${p.coins}💰</span>
               </div>
@@ -529,7 +559,7 @@
           const presence = (view.players || []).find((x) => x.id === p.id);
           const connected = p.isAI ? true : (presence ? presence.connected !== false : true);
           card.innerHTML = `<span class="w-2 h-2 rounded-full" style="background:${playerColor(idx)}"></span>
-            <span class="font-semibold">${esc(p.name)}${p.isAI ? ' 🤖' : ''}${isMe ? ' •' : ''}</span>
+            <span class="font-semibold">${characterOf(p.seat || idx).icon} ${esc(p.name)}${p.isAI ? ' 🤖' : ''}${isMe ? ' •' : ''}</span>
             <span class="w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
             <span class="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-amber-300">${p.coins}💰</span>
             <span class="text-[10px] text-amber-200/60">🎟${p.pyramidTickets || 0}</span>`;
@@ -1001,14 +1031,25 @@
         $('admin-reset-game').classList.toggle('hidden', house.phase !== 'finished');
       }
 
+      function renderCreateCounts() {
+        State.createRobots = Math.min(State.createRobots, State.createSeats - 1);
+        const seats = $('seats-value');
+        const robots = $('robots-value');
+        if (seats) seats.textContent = String(State.createSeats);
+        if (robots) robots.textContent = String(State.createRobots);
+      }
+
       async function adminCreateGame() {
         try {
           const name = $('admin-host-name').value.trim() || 'Host';
           localStorage.setItem('camelup_v2_name', name);
-          const view = await api('api/admin/game', { method: 'POST', body: { name } });
+          const view = await api('api/admin/game', {
+            method: 'POST',
+            body: { name, seats: State.createSeats, robots: State.createRobots }
+          });
           closeAdmin();
           enterTable(view);
-          showToast('Game created — add human seats and robots.', 'success');
+          showToast(`${State.createSeats} seats — share the link so friends can pick a character.`, 'success');
         } catch (err) {
           showToast(err.message, 'error');
         }
@@ -1093,6 +1134,23 @@
         $('open-admin-from-gate').addEventListener('click', openAdmin);
         $('btn-hud-admin').addEventListener('click', openAdmin);
         $('close-admin-btn').addEventListener('click', closeAdmin);
+
+        const step = (id, delta) => {
+          const el = $(id);
+          if (!el) return;
+          el.addEventListener('click', () => {
+            if (id === 'seats-plus' || id === 'seats-minus') {
+              State.createSeats = Math.max(2, Math.min(5, State.createSeats + delta));
+              State.createRobots = Math.min(State.createRobots, State.createSeats - 1);
+            } else {
+              State.createRobots = Math.max(0, Math.min(State.createSeats - 1, State.createRobots + delta));
+            }
+            renderCreateCounts();
+          });
+        };
+        step('seats-plus', 1); step('seats-minus', -1);
+        step('robots-plus', 1); step('robots-minus', -1);
+        renderCreateCounts();
 
         const replayBind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
         replayBind('open-replay-btn', openReplay);

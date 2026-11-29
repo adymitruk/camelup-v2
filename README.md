@@ -2,9 +2,13 @@
 
 **Play / host:** https://apps.dymitruk.com/camelup-v2/ — one URL for everything.
 
-Open the page. If no game exists, the host signs in with the admin password and creates one.
-In the lobby the host adds **human seats** (friends claim them by opening the same URL) and
-**robots**, 2–5 seats total, then starts the race. The page URL is the only link to share.
+Open the page. If no game exists, the host signs in with the admin password and creates one,
+choosing the table size (2–5 players) and how many of those seats are robots. The host takes
+the first character.
+
+Anyone else who opens the same URL gets a **character picker** listing the seats still free —
+Explorer, Falcon, Cobra, Scribe or Pharaoh — plus the name field. They pick one and join. Seats
+can still be added or removed in the lobby, and the host starts the race when everyone is in.
 
 ## Architecture
 
