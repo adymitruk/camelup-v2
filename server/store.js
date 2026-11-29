@@ -469,7 +469,7 @@ class Store {
       seq: entry.seq,
       hash: entry.hash,
       lastTs: entry.lastTs,
-      recentEvents: entry.events.slice(-20),
+      recentEvents: entry.events.slice(-30),
       gapped: !!entry.gapped
     };
   }

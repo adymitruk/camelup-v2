@@ -294,4 +294,42 @@ function startState() {
   console.log('ok — multi-table tokens, checkpoints, pruning resilience, protected important events');
 }
 
+/* ---------------- 9. initial camel positions as a series of CAMEL_PLACED events --- */
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camelup-init-'));
+  const stStore = new Store(dir);
+  stStore.init();
+  const tid = stStore.createTable({ tableId: 'INIT', label: 'Setup Events', shareToken: 'CML-INIT-0001' });
+  const players = [
+    { pid: 'p1', sid: 's1', name: 'Adam', seat: 0, isAI: false },
+    { pid: 'ai-1', sid: 'bot-1', name: 'Anubis AI', seat: 1, isAI: true }
+  ];
+  stStore.append(tid, { type: 'GAME_STARTED', payload: { players, initialStacks: Array.from({ length: 16 }, () => []), firstPlayerIdx: 0 } });
+  assert.strictEqual(stStore.state(tid).stacks.flat().length, 0, 'GAME_STARTED starts with empty track before CAMEL_PLACED events');
+
+  const placements = [
+    { camelId: 'blue',   isCrazy: false, steps: 2, spaceIdx: 1, dieColorHex: 0x2563eb },
+    { camelId: 'green',  isCrazy: false, steps: 2, spaceIdx: 1, dieColorHex: 0x16a34a },
+    { camelId: 'yellow', isCrazy: false, steps: 1, spaceIdx: 0, dieColorHex: 0xeab308 },
+    { camelId: 'purple', isCrazy: false, steps: 3, spaceIdx: 2, dieColorHex: 0x9333ea },
+    { camelId: 'red',    isCrazy: false, steps: 1, spaceIdx: 0, dieColorHex: 0xdc2626 },
+    { camelId: 'black',  isCrazy: true,  steps: 1, spaceIdx: 15, dieColorHex: 0x1f2937 },
+    { camelId: 'white',  isCrazy: true,  steps: 3, spaceIdx: 13, dieColorHex: 0xf3f4f6 }
+  ];
+  placements.forEach((pl, idx) => {
+    stStore.append(tid, { type: 'CAMEL_PLACED', payload: pl });
+    assert.strictEqual(stStore.state(tid).stacks.flat().length, idx + 1, `after ${idx + 1} CAMEL_PLACED events, ${idx + 1} camels on track`);
+  });
+
+  // Verify step-by-step replay on disk shows each camel arriving one by one
+  const midReplay = stStore.replayTo(tid, 5); // TABLE_OPENED(1), GAME_STARTED(2), 3 CAMEL_PLACED(3..5)
+  assert.strictEqual(midReplay.state.stacks.flat().length, 3, 'replay to 3rd CAMEL_PLACED has exactly 3 camels');
+  assert.deepStrictEqual(midReplay.state.stacks[1], ['blue', 'green'], 'green stacked on top of blue on Space 2');
+  const fullState = stStore.state(tid);
+  assertStacks(fullState);
+  assert.deepStrictEqual(fullState.stacks[15], ['black']);
+  assert.deepStrictEqual(fullState.stacks[13], ['white']);
+  console.log('ok — initial camel positions emitted & replayed as individual CAMEL_PLACED events');
+}
+
 console.log('ALL TESTS PASSED');

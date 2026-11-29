@@ -141,6 +141,7 @@
         heartbeat: null,
         admin: false,
         sceneReady: false,
+        wasInLobby: false,
         addingLocal: false,
         renamingSeat: null,
         pendingRenameCommit: null,
@@ -558,10 +559,56 @@
         Scene3D.orbit.autoRotate = false;
 
         if (!State.sceneReady) {
-          // Initial entry into an ongoing/fresh race: snap board cleanly without replaying old history
           State.sceneReady = true;
-          State.lastAnimatedSeq = view.seq;
           State.finishedShown = st.phase === 'finished';
+
+          // Check if the race just started with a series of CAMEL_PLACED setup events — animate them!
+          const recent = view.recentEvents || [];
+          const startIdx = recent.map((e) => e.type).lastIndexOf('GAME_STARTED');
+          const afterStart = startIdx !== -1 ? recent.slice(startIdx + 1) : [];
+          const hasPlacementSeries = afterStart.some((e) => e.type === 'CAMEL_PLACED');
+          const hasOnlySetupSinceStart = hasPlacementSeries && afterStart.every((e) => e.type === 'CAMEL_PLACED' || e.type === 'PLAYER_RENAMED');
+          const shouldAnimateOpening = st.phase === 'playing' && hasPlacementSeries && (State.wasInLobby || hasOnlySetupSinceStart);
+          State.wasInLobby = false;
+
+          if (shouldAnimateOpening) {
+            const startEv = recent[startIdx];
+            // Snap scene to the clean post-GAME_STARTED empty track, then play each CAMEL_PLACED event in order!
+            const emptyStacks = Array.from({ length: 16 }, () => []);
+            const playersWithPresence = mergePresence(st.players, view ? view.players : []);
+            State.visualStacks = emptyStacks.map((a) => [...a]);
+            State.visualPlayers = JSON.parse(JSON.stringify(playersWithPresence));
+            State.visualDesertTiles = {};
+            State.visualLegTiles = { blue: [5,3,2,2], green: [5,3,2,2], yellow: [5,3,2,2], purple: [5,3,2,2], red: [5,3,2,2] };
+            State.visualTickets = 5;
+            State.visualDice = [];
+            State.visualWinnerBets = 0;
+            State.visualLoserBets = 0;
+            State.setupDieSlot = 0;
+            State.setupAnimating = true;
+
+            Scene3D.clearFlights();
+            Scene3D.syncCamels(State.visualStacks, true);
+            Scene3D.syncTickets(5);
+            Scene3D.syncRolledDice([]);
+            Scene3D.syncDesertTiles({}, playersWithPresence);
+            Scene3D.syncLegBetStacks(State.visualLegTiles);
+            Scene3D.syncFinishPiles(0, 0);
+            Scene3D.syncPlayers(playersWithPresence, st.currentPlayerIdx, 'playing', {}, st.hostSid);
+
+            State.lastAnimatedSeq = startEv.seq;
+            afterStart.forEach((ev) => {
+              State.lastAnimatedSeq = Math.max(State.lastAnimatedSeq, ev.seq);
+              State.animQueue.push({ ev, view });
+            });
+            drainAnimQueue();
+            renderHud(st, view);
+            updateActionButtons();
+            return;
+          }
+
+          // Rejoining an ongoing or finished race: snap board cleanly without replaying old history
+          State.lastAnimatedSeq = view.seq;
           snapSceneToState(st, view);
           renderHud(st, view);
           updateActionButtons();
@@ -635,7 +682,48 @@
             const hostSid = State.view ? State.view.state.hostSid : null;
             const findPl = (pid) => players.find((x) => x.id === pid);
 
-            if (ev.type === 'PYRAMID_SHAKEN') {
+            if (ev.type === 'CAMEL_PLACED') {
+              State.setupAnimating = true;
+              const def = camelOf(p.camelId);
+              const banner = $('turn-banner-text');
+              if (banner) {
+                banner.textContent = `${p.isCrazy ? '🤪' : '🎲'} Setup: ${def.name} rolled ${p.steps} → Space ${(p.spaceIdx || 0) + 1}`;
+              }
+              SoundFX.playDice();
+              // Place into visualStacks mirror and animate the camel trotting onto its rolled space
+              for (let s = 0; s < 16; s++) {
+                const idx = (State.visualStacks[s] || []).indexOf(p.camelId);
+                if (idx !== -1) State.visualStacks[s].splice(idx, 1);
+              }
+              const spIdx = Math.max(0, Math.min(15, Number(p.spaceIdx) || 0));
+              State.visualStacks[spIdx].push(p.camelId);
+              const heightIdx = State.visualStacks[spIdx].length - 1;
+              const slotIdx = State.setupDieSlot || 0;
+              State.setupDieSlot = slotIdx + 1;
+
+              await Scene3D.animateCamelPlacement({
+                camelId: p.camelId,
+                isCrazy: !!p.isCrazy,
+                steps: p.steps || 1,
+                spaceIdx: spIdx,
+                heightIdx,
+                dieColorHex: p.dieColorHex,
+                slotIdx
+              });
+              Scene3D.syncCamels(State.visualStacks, false);
+              if (State.view) {
+                renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
+              }
+
+              // Once the last CAMEL_PLACED in the opening series finishes, clear the setup dice off the rug!
+              const nextEv = State.animQueue[0] && State.animQueue[0].ev;
+              if (!nextEv || nextEv.type !== 'CAMEL_PLACED') {
+                await sleep(320);
+                State.setupDieSlot = 0;
+                State.setupAnimating = false;
+                Scene3D.syncRolledDice([]);
+              }
+            } else if (ev.type === 'PYRAMID_SHAKEN') {
               const actor = findPl(p.playerId);
               const seat = actor ? (actor.seat != null ? actor.seat : actor.index) : 0;
               const slotIdx = State.visualDice.length;
@@ -822,6 +910,7 @@
         const st = view.state;
         State.finishedShown = false;
         State.sceneReady = false;
+        State.wasInLobby = true;
         State.animQueue = [];
         State.animating = false;
         closeInlineTray();
@@ -836,7 +925,12 @@
         $('toggle-peek-btn').classList.remove('hidden');
 
         Scene3D.orbit.autoRotate = true;
-        Scene3D.syncCamels(st.stacks, true);
+        const hasAnyCamel = (st.stacks || []).some((a) => a && a.length);
+        const lobbyStacks = hasAnyCamel ? st.stacks : [
+          ['blue', 'green'], ['yellow'], ['purple', 'red'], [], [], [], [], [],
+          [], [], [], [], [], [], ['black'], ['white']
+        ];
+        Scene3D.syncCamels(lobbyStacks, true);
         Scene3D.syncDesertTiles({}, []);
         Scene3D.syncRolledDice([]);
         Scene3D.syncTickets(5);
@@ -1067,8 +1161,9 @@
         });
 
         // ALWAYS-VISIBLE LEFT SCOREBOARD: 1) Camel Race Positions + 2) Player Standings
-        const camelOrder = getStandings(st);
-        renderScoreboard(st.stacks, mergePresence(st.players, presence), st.currentPlayerIdx, st.phase, st.hostSid);
+        const displayStacks = (State.animating && State.visualStacks) ? State.visualStacks : st.stacks;
+        const camelOrder = getStandings({ stacks: displayStacks });
+        renderScoreboard(displayStacks, mergePresence(st.players, presence), st.currentPlayerIdx, st.phase, st.hostSid);
 
         // Collapsible right side drawer: Standings + Desert chronicle
         const stand = $('hud-standings');
@@ -1096,7 +1191,9 @@
         const cur = st.players[st.currentPlayerIdx];
         const banner = $('turn-banner-text');
         const dot = $('turn-indicator-dot');
-        if (view.you && view.you.spectating) {
+        if (State.setupAnimating) {
+          dot.style.backgroundColor = '#fbbf24';
+        } else if (view.you && view.you.spectating) {
           banner.textContent = `👁️ Spectating — ${cur ? `${cur.name}'s turn` : 'race ended'}`;
           dot.style.backgroundColor = '#38bdf8';
         } else if (st.phase === 'finished') {

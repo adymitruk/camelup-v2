@@ -934,10 +934,12 @@
 
         syncCamels(stacks, instant = false) {
           if (!this.ready) return;
+          const placed = new Set();
           for (let s = 0; s < 16; s++) {
             const sp = this.spaceCoords[s];
             const stack = (stacks && stacks[s]) || [];
             stack.forEach((camelId, heightIdx) => {
+              placed.add(camelId);
               const def = CAMEL_DEFS.find(c => c.id === camelId);
               const target = {
                 x: sp.x,
@@ -947,12 +949,22 @@
               };
               this.camelTargets[camelId] = target;
               const mesh = this.camelMeshes[camelId];
-              if (mesh && instant) {
-                mesh.position.set(target.x, target.y, target.z);
-                mesh.rotation.y = target.rotY;
+              if (mesh) {
+                mesh.visible = true;
+                if (instant) {
+                  mesh.position.set(target.x, target.y, target.z);
+                  mesh.rotation.y = target.rotY;
+                }
               }
             });
           }
+          // Hide any camel not yet placed on the track (e.g. during opening setup or history scrub)
+          Object.keys(this.camelMeshes).forEach((id) => {
+            if (!placed.has(id)) {
+              const mesh = this.camelMeshes[id];
+              if (mesh) mesh.visible = false;
+            }
+          });
         },
 
         syncDesertTiles(desertTiles, players) {
@@ -1070,6 +1082,13 @@
            =================================================================== */
         spawnFlight(mesh, fromVec, toVec, { arcH = 2.6, dur = 0.48, spin = true, removeOnEnd = true } = {}) {
           if (!this.ready) return Promise.resolve();
+          if (document.hidden) {
+            if (!removeOnEnd) {
+              mesh.position.copy(toVec);
+              this.scene.add(mesh);
+            }
+            return Promise.resolve();
+          }
           mesh.position.copy(fromVec);
           this.scene.add(mesh);
           return new Promise((resolve) => {
@@ -1139,11 +1158,96 @@
           return Promise.all([pTicket, pDie]);
         },
 
+        /* Animate an opening CAMEL_PLACED event: rattle pyramid, toss setup die onto the rug,
+         * and hop the camel onto the track from the start/finish gate to its rolled space! */
+        animateCamelPlacement({ camelId, isCrazy, steps, spaceIdx, heightIdx, dieColorHex, slotIdx }) {
+          if (!this.ready) return Promise.resolve();
+          const mesh = this.camelMeshes[camelId];
+          const def = CAMEL_DEFS.find((c) => c.id === camelId);
+          if (!mesh) return Promise.resolve();
+
+          this.pyramidShakeT = 0.28;
+
+          // 1) Setup die pops out of pyramid onto a compact 7-slot row on the dice rug
+          const dieMesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.52, 0.52, 0.52),
+            new THREE.MeshStandardMaterial({ map: makeDieTexture(dieColorHex, steps), roughness: 0.35 })
+          );
+          dieMesh.castShadow = true;
+          const idx = Math.min(6, Math.max(0, slotIdx || 0));
+          const targetSlot = new THREE.Vector3(-0.7 + idx * 0.62, 0.42, 3.15);
+          const pDie = this.spawnFlight(
+            dieMesh,
+            new THREE.Vector3(0, 3.3, 0),
+            targetSlot,
+            { arcH: 1.7, dur: 0.32, spin: true, removeOnEnd: false }
+          ).then(() => {
+            dieMesh.rotation.set(0, 0, 0);
+            this.rolledDiceMeshes.push(dieMesh);
+          });
+
+          // 2) Camel trots onto the track through the start gate (or finish gate if crazy)
+          const radius = 7.4;
+          const entryAngle = isCrazy
+            ? (15.8 / 16) * Math.PI * 2 - Math.PI / 2
+            : (-0.8 / 16) * Math.PI * 2 - Math.PI / 2;
+          const entryPoint = {
+            x: Math.cos(entryAngle) * radius,
+            z: Math.sin(entryAngle) * radius,
+            heading: -entryAngle
+          };
+
+          const path = [entryPoint];
+          if (isCrazy) {
+            for (let s = 15; s >= spaceIdx; s--) path.push(s);
+          } else {
+            for (let s = 0; s <= spaceIdx; s++) path.push(s);
+          }
+
+          const spDest = this.spaceCoords[spaceIdx] || this.spaceCoords[0];
+          const target = {
+            x: spDest.x,
+            y: 0.22 + (heightIdx || 0) * 0.96,
+            z: spDest.z,
+            rotY: spDest.heading + (isCrazy ? Math.PI : 0)
+          };
+          this.camelTargets[camelId] = target;
+          mesh.visible = true;
+          if (document.hidden) {
+            mesh.position.set(target.x, target.y, target.z);
+            mesh.rotation.y = target.rotY;
+            return pDie;
+          }
+          mesh.position.set(entryPoint.x, 0.22, entryPoint.z);
+          mesh.rotation.y = entryPoint.heading + (isCrazy ? Math.PI : 0);
+
+          const pCamel = new Promise((resolve) => {
+            this.camelAnim = {
+              movingGroup: [camelId],
+              path,
+              landUnder: false,
+              tileHit: null,
+              tileTriggered: false,
+              players: [],
+              segIdx: 0,
+              segT: 0,
+              pauseT: 0,
+              segDur: 0.20,
+              resolve: () => {
+                this.spawnPulseRing(spaceIdx, def ? def.hex : 0xfbbf24);
+                resolve();
+              }
+            };
+          });
+
+          return Promise.all([pDie, pCamel]);
+        },
+
         /* Full space-by-space stacked camel animation — including 1-step mirage
          * going forward, triggering the mirage flash + coin to owner, and hopping
          * back underneath any existing stack! */
         animateCamelMove({ movingGroup, path, landUnder, tileHit, players }) {
-          if (!this.ready || !movingGroup || !movingGroup.length || !path || path.length < 2) {
+          if (!this.ready || !movingGroup || !movingGroup.length || !path || path.length < 2 || document.hidden) {
             return Promise.resolve();
           }
           return new Promise((resolve) => {
@@ -1390,7 +1494,9 @@
 
         tick(timeSec) {
           if (!this.ready) return;
-          const dt = 1 / 60;
+          const prevSec = this._lastTimeSec != null ? this._lastTimeSec : timeSec;
+          this._lastTimeSec = timeSec;
+          const dt = Math.min(0.1, Math.max(0.004, timeSec - prevSec));
 
           if (this.orbit.autoRotate) {
             this.orbit.theta += 0.0018;
@@ -1484,10 +1590,10 @@
             } else {
               a.segT += dt;
               const u = Math.min(1, a.segT / a.segDur);
-              const fromIdx = a.path[a.segIdx];
-              const toIdx = a.path[a.segIdx + 1];
-              const fromSp = this.spaceCoords[fromIdx] || this.spaceCoords[0];
-              const toSp = this.spaceCoords[toIdx] || this.spaceCoords[0];
+              const fromEntry = a.path[a.segIdx];
+              const toEntry = a.path[a.segIdx + 1];
+              const fromSp = typeof fromEntry === 'object' ? fromEntry : (this.spaceCoords[fromEntry] || this.spaceCoords[0]);
+              const toSp = typeof toEntry === 'object' ? toEntry : (this.spaceCoords[toEntry] || this.spaceCoords[0]);
               const isLastSeg = a.segIdx === a.path.length - 2;
               // If sliding under on a mirage pullback, keep low while arriving; otherwise hop!
               const hopH = (isLastSeg && a.landUnder) ? Math.sin(u * Math.PI) * 0.22 : Math.sin(u * Math.PI) * 0.85;

@@ -313,15 +313,42 @@ function append(tableId, event, actor) {
   return store.append(tableId, { type: event.type, payload: event.payload, actor: actor || 'system' });
 }
 
-function dealStacks() {
-  const stacks = Array.from({ length: 16 }, () => []);
-  rules.RACING_IDS.forEach((id) => {
-    stacks[crypto.randomInt(3)].push(id);
+function shuffleIds(list) {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function rollInitialPlacements() {
+  const placements = [];
+  shuffleIds(rules.RACING_IDS).forEach((camelId) => {
+    const steps = 1 + crypto.randomInt(3);
+    const def = rules.CAMELS.find((c) => c.id === camelId);
+    placements.push({
+      camelId,
+      isCrazy: false,
+      steps,
+      spaceIdx: steps - 1,
+      dieColorHex: def ? def.hex : 0xf59e0b
+    });
   });
-  ['black', 'white'].forEach((id) => {
-    stacks[15 - crypto.randomInt(3)].push(id);
+  shuffleIds(['black', 'white']).forEach((camelId) => {
+    const steps = 1 + crypto.randomInt(3);
+    const def = rules.CAMELS.find((c) => c.id === camelId);
+    placements.push({
+      camelId,
+      isCrazy: true,
+      steps,
+      spaceIdx: 16 - steps,
+      dieColorHex: def ? def.hex : 0x64748b
+    });
   });
-  return stacks;
+  return placements;
 }
 
 function startRound(tableId) {
@@ -353,10 +380,18 @@ function startRound(tableId) {
       isAI: true
     };
   });
+  const emptyStacks = Array.from({ length: 16 }, () => []);
   append(tableId, {
     type: 'GAME_STARTED',
-    payload: { players, initialStacks: dealStacks(), firstPlayerIdx: 0 }
+    payload: { players, initialStacks: emptyStacks, firstPlayerIdx: 0 }
   }, 'system');
+  // Initial camel placement is a series of individual CAMEL_PLACED events on disk
+  for (const placement of rollInitialPlacements()) {
+    append(tableId, {
+      type: 'CAMEL_PLACED',
+      payload: placement
+    }, 'system');
+  }
   return { ok: true };
 }
 
@@ -464,7 +499,9 @@ function advanceBots(tableId) {
   if (st.phase !== 'playing' || st.gameOver) return false;
   const cur = currentPlayer(st);
   if (!cur || !cur.isAI) return false;
-  if (Date.now() - (d.lastTs || 0) < BOT_DELAY_MS) return false;
+  const lastEv = d.recentEvents && d.recentEvents[d.recentEvents.length - 1];
+  const minDelay = (lastEv && lastEv.event && lastEv.event.type === 'CAMEL_PLACED') ? 4200 : BOT_DELAY_MS;
+  if (Date.now() - (d.lastTs || 0) < minDelay) return false;
 
   let action = rules.aiAction(st, Math.random);
   if (!rules.validateAction(st, action, cur.id).ok) action = { type: 'SHAKE' };

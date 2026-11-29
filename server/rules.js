@@ -339,7 +339,9 @@ function apply(prevState, event) {
         raceCardsLeft: 5,
         availableRaceCards: [...RACING_IDS]
       }));
-      state.stacks = p.initialStacks.map((arr) => [...arr]);
+      state.stacks = (p.initialStacks && p.initialStacks.length === 16)
+        ? p.initialStacks.map((arr) => [...arr])
+        : Array.from({ length: 16 }, () => []);
       state.overallWinnerBets = [];
       state.overallLoserBets = [];
       state.raceFinished = false;
@@ -354,6 +356,21 @@ function apply(prevState, event) {
       resetLegFields(state);
       state.logs = [];
       log(state, `🐪 Round ${state.round} started — ${state.players.length} players.`);
+      break;
+    }
+
+    case 'CAMEL_PLACED': {
+      const camelId = p.camelId;
+      const spaceIdx = Math.max(0, Math.min(15, Number(p.spaceIdx) || 0));
+      for (let s = 0; s < 16; s++) {
+        const idx = state.stacks[s].indexOf(camelId);
+        if (idx !== -1) state.stacks[s].splice(idx, 1);
+      }
+      state.stacks[spaceIdx].push(camelId);
+      const def = CAMELS.find((c) => c.id === camelId) || { name: camelId };
+      const label = p.isCrazy ? `🤪 Setup: ${def.name} rolled ${p.steps} → Space ${spaceIdx + 1}.`
+        : `🎲 Setup: ${def.name} rolled ${p.steps} → Space ${spaceIdx + 1}.`;
+      log(state, label);
       break;
     }
 
