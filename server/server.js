@@ -452,6 +452,7 @@ function postProcess(tableId) {
       payload: {
         winner, loser, order: standings.map((s) => s.id),
         payouts: overall.payouts,
+        breakdown: overall.breakdown,
         lines: [...legPart.lines, ...overall.lines],
         finalStandings: overall.finalStandings
       }

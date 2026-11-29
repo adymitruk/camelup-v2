@@ -109,31 +109,44 @@
         return tex;
       }
 
-      function makePointsBadgeSprite(text, bgCss = '#065f46', borderCss = '#34d399', textCss = '#ecfdf5') {
+      function makePointsBadgeSprite(text, bgCss = '#065f46', borderCss = '#34d399', textCss = '#ecfdf5', scaleMul = 1.0) {
+        const font = 'bold 34px Inter, sans-serif';
+        const scratch = document.createElement('canvas').getContext('2d');
+        scratch.font = font;
+        const measured = Math.ceil(scratch.measureText(String(text)).width);
+        const w = Math.max(210, measured + 84);
+        const h = 92;
         const c = document.createElement('canvas');
-        c.width = 256; c.height = 84;
+        c.width = w; c.height = h;
         const ctx = c.getContext('2d');
-        const r = 22;
+        const pad = 8;
+        const r = 24;
         ctx.fillStyle = bgCss;
         ctx.beginPath();
-        ctx.moveTo(r, 8); ctx.lineTo(256 - r, 8); ctx.quadraticCurveTo(248, 8, 248, r);
-        ctx.lineTo(248, 76 - r); ctx.quadraticCurveTo(248, 76, 256 - r, 76);
-        ctx.lineTo(r, 76); ctx.quadraticCurveTo(8, 76, 8, 76 - r);
-        ctx.lineTo(8, r); ctx.quadraticCurveTo(8, 8, r, 8);
+        ctx.moveTo(pad + r, pad);
+        ctx.lineTo(w - pad - r, pad);
+        ctx.quadraticCurveTo(w - pad, pad, w - pad, pad + r);
+        ctx.lineTo(w - pad, h - pad - r);
+        ctx.quadraticCurveTo(w - pad, h - pad, w - pad - r, h - pad);
+        ctx.lineTo(pad + r, h - pad);
+        ctx.quadraticCurveTo(pad, h - pad, pad, h - pad - r);
+        ctx.lineTo(pad, pad + r);
+        ctx.quadraticCurveTo(pad, pad, pad + r, pad);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = borderCss;
         ctx.lineWidth = 6;
         ctx.stroke();
         ctx.fillStyle = textCss;
-        ctx.font = 'bold 34px Inter, sans-serif';
+        ctx.font = font;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(text, 128, 43);
+        ctx.fillText(String(text), w / 2, h / 2 + 1);
         const tex = new THREE.CanvasTexture(c);
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
         const sp = new THREE.Sprite(mat);
-        sp.scale.set(2.3, 0.76, 1);
+        const unit = (1 / 112) * scaleMul;
+        sp.scale.set(w * unit, h * unit, 1);
         sp.renderOrder = 25;
         return sp;
       }
@@ -1832,10 +1845,10 @@
                 netStr,
                 b.net > 0 ? '#065f46' : (b.net < 0 ? '#7f1d1d' : '#1e293b'),
                 b.net > 0 ? '#fbbf24' : (b.net < 0 ? '#fb7185' : '#94a3b8'),
-                '#fef9c3'
+                '#fef9c3',
+                1.18
               );
-              netSprite.scale.set(3.4, 1.02, 1);
-              netSprite.position.copy(pyramidSpot).add(new THREE.Vector3(0, 2.75, 0));
+              netSprite.position.copy(pyramidSpot).add(new THREE.Vector3(0, 2.8, 0));
               this.scene.add(netSprite);
               this.scoringMeshes.push(netSprite);
               activeBadges.push(netSprite);
@@ -1884,6 +1897,147 @@
                 arcH: 2.0, dur: 0.48, spin: true, removeOnEnd: true
               });
             }));
+
+            await pause(160);
+          }
+        },
+
+        /* Per-card end-of-race spotlight ceremony above the pyramid for Winner (🥇) & Loser (🐢) bets:
+         * 1) Player figurine + their secret finish card (from Winner/Loser pile) FLY UP above the pyramid
+         * 2) Card reveals its camel + +/- score badge + CONFETTI (correct) / CRUMBLING COOKIE (wrong)
+         * 3) Player floats BACK to their seat FIRST (updating coins & leaderboard +/-!)
+         * 4) Finish card flies BACK home to the player's side tray
+         * 5) Next finish bet card! */
+        async animateFinalScoringBreakdown(breakdown, players, { onCardStart, onCardLanded, playPositive, playNegative } = {}) {
+          if (!this.ready || !breakdown || !breakdown.length || document.hidden) {
+            for (const b of (breakdown || [])) {
+              if (onCardStart) onCardStart(b);
+              if (onCardLanded) onCardLanded(b);
+            }
+            return;
+          }
+
+          const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+          const pyramidSpot = new THREE.Vector3(0, 4.15, 0);
+
+          for (const b of breakdown) {
+            const pl = (players || []).find((p) => p.id === b.playerId);
+            const seat = b.seat != null ? b.seat : (pl ? (pl.seat != null ? pl.seat : pl.index) : 0);
+            const st = this.playerStations[seat];
+            if (!st) {
+              if (onCardStart) onCardStart(b);
+              if (onCardLanded) onCardLanded(b);
+              continue;
+            }
+
+            if (onCardStart) onCardStart(b);
+
+            const camDir = new THREE.Vector3();
+            this.camera.getWorldDirection(camDir);
+            camDir.y = 0;
+            if (camDir.lengthSq() < 0.001) camDir.set(0, 0, -1);
+            camDir.normalize();
+            const faceCamYaw = Math.atan2(-camDir.x, -camDir.z);
+
+            const isLoser = b.betType === 'loser';
+            const pile = isLoser ? this.finishPiles.loser : this.finishPiles.winner;
+            const startCardPos = pile ? pile.worldPos.clone().add(new THREE.Vector3(0, 0.35, 0)) : new THREE.Vector3(0, 1.5, 0);
+            const hoverCardPos = pyramidSpot.clone().addScaledVector(camDir, -1.75).add(new THREE.Vector3(0, 0.55, 0));
+
+            const def = CAMEL_DEFS.find((c) => c.id === b.camelId) || CAMEL_DEFS[0];
+            const cardMesh = new THREE.Mesh(
+              new THREE.BoxGeometry(1.12, 0.09, 1.50),
+              new THREE.MeshStandardMaterial({
+                map: makeCardTexture(def.css, isLoser ? '🐢' : '🥇', `${def.name.toUpperCase()} ${isLoser ? 'LOSER' : 'WINNER'}`),
+                roughness: 0.35
+              })
+            );
+            cardMesh.castShadow = true;
+            this.scoringMeshes.push(cardMesh);
+
+            const seatOrigin = new THREE.Vector3(st.group.position.x, 0.15, st.group.position.z);
+            const spotlightFig = this.createCharacterFigurine(seat, !!(pl && pl.isAI));
+            spotlightFig.scale.set(1.18, 1.18, 1.18);
+            const hadHostCrown = !!(st.hostCrown && st.hostCrown.visible);
+            if (st.figure) st.figure.visible = false;
+            if (hadHostCrown) st.hostCrown.visible = false;
+            this.scoringMeshes.push(spotlightFig);
+
+            // BEAT 1: Player + finish bet card fly UP together above the pyramid!
+            const figUp = this.spawnFlight(spotlightFig, seatOrigin, pyramidSpot, {
+              arcH: 2.2, dur: 0.46, spin: false, removeOnEnd: false
+            }).then(() => {
+              spotlightFig.rotation.set(0, faceCamYaw, 0);
+            });
+            const cardUp = this.spawnFlight(cardMesh, startCardPos, hoverCardPos, {
+              arcH: 2.2, dur: 0.46, spin: true, removeOnEnd: false
+            }).then(() => {
+              cardMesh.rotation.set(0.45, faceCamYaw, 0);
+            });
+            await Promise.all([figUp, cardUp]);
+
+            // BEAT 2: Show badges + Confetti (hit) / Crumbling Cookie (miss) + pause!
+            const positive = b.delta >= 0;
+            const roleLabel = isLoser ? '🐢 Loser Bet' : '🥇 Winner Bet';
+            const cardBadge = makePointsBadgeSprite(
+              `${roleLabel}: ${positive ? '+' : '−'}${Math.abs(b.delta)}💰`,
+              positive ? '#065f46' : '#881337',
+              positive ? '#34d399' : '#fb7185',
+              positive ? '#ecfdf5' : '#ffe4e6',
+              1.02
+            );
+            cardBadge.position.copy(hoverCardPos).add(new THREE.Vector3(0, 1.15, 0));
+
+            const nameBadge = makePointsBadgeSprite(
+              `${b.name}: ${positive ? '+' : '−'}${Math.abs(b.delta)}💰`,
+              positive ? '#065f46' : '#7f1d1d',
+              positive ? '#fbbf24' : '#fb7185',
+              '#fef9c3',
+              1.18
+            );
+            nameBadge.position.copy(pyramidSpot).add(new THREE.Vector3(0, 2.85, 0));
+
+            this.scene.add(cardBadge, nameBadge);
+            this.scoringMeshes.push(cardBadge, nameBadge);
+
+            const fxJobs = [];
+            if (positive) {
+              if (playPositive) playPositive();
+              this.spawnConfettiBurst(pyramidSpot.clone().add(new THREE.Vector3(0, 1.25, 0)), 48);
+              fxJobs.push(this.animateCoinToPlayer(pyramidSpot.clone(), seat));
+            } else {
+              if (playNegative) playNegative();
+              fxJobs.push(this.spawnCrumblingCookie(hoverCardPos.clone().add(new THREE.Vector3(0, -0.45, 0))));
+            }
+            await Promise.all([...fxJobs, pause(1350)]);
+
+            // Clear badges
+            [cardBadge, nameBadge].forEach((sp) => {
+              this.scene.remove(sp);
+              const idx = this.scoringMeshes.indexOf(sp);
+              if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+            });
+
+            // BEAT 3: Player floats BACK to their seat FIRST!
+            const figIdx = this.scoringMeshes.indexOf(spotlightFig);
+            if (figIdx !== -1) this.scoringMeshes.splice(figIdx, 1);
+            this.scene.remove(spotlightFig);
+            await this.spawnFlight(spotlightFig, pyramidSpot, seatOrigin, {
+              arcH: 1.8, dur: 0.40, spin: false, removeOnEnd: true
+            });
+            if (st.figure) st.figure.visible = true;
+            if (hadHostCrown) st.hostCrown.visible = true;
+
+            // Update this player's coins & trigger leaderboard +/- fly-out!
+            if (onCardLanded) onCardLanded(b);
+
+            // BEAT 4: Finish card flies BACK home to the player's side tray!
+            const cIdx = this.scoringMeshes.indexOf(cardMesh);
+            if (cIdx !== -1) this.scoringMeshes.splice(cIdx, 1);
+            this.scene.remove(cardMesh);
+            await this.spawnFlight(cardMesh, hoverCardPos, st.cardWorld.clone(), {
+              arcH: 2.0, dur: 0.46, spin: true, removeOnEnd: true
+            });
 
             await pause(160);
           }
@@ -2238,6 +2392,7 @@
               if (u >= 1) {
                 a.segIdx += 1;
                 a.segT = 0;
+                if (this.onHop) this.onHop();
 
                 // Did we just step onto the Mirage / Oasis tile? Pause, flash, fly coin to owner!
                 if (a.tileHit && !a.tileTriggered && a.path[a.segIdx] === a.tileHit.space) {

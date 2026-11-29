@@ -221,7 +221,16 @@ function startState() {
   const p1b = legOut.breakdown.find((b) => b.playerId === 'p1');
   assert(p1b && p1b.items.some((it) => it.kind === 'ticket' && it.delta === 3) && p1b.items.some((it) => it.kind === 'legBet' && it.camelId === 'red' && it.delta === 5), 'breakdown lists tickets and leg bets with points');
   assert(p1b && p1b.desertTile && p1b.desertTile.spaceIdx === 6, 'breakdown includes placed desert tile to return home');
-  console.log('ok — crazy camel & racing finish-line crossing + leg scoring breakdown');
+  finished.overallWinnerBets = [{ playerId: 'p1', camelId: 'red' }, { playerId: 'p2', camelId: 'blue' }];
+  finished.overallLoserBets = [{ playerId: 'p2', camelId: 'blue' }];
+  const ov = rules.overallScoring(finished, 'red', 'blue');
+  assert.strictEqual(ov.breakdown.length, 3, 'overallScoring emits per-card winner/loser breakdown');
+  assert.strictEqual(ov.breakdown[0].betType, 'winner');
+  assert.strictEqual(ov.breakdown[0].delta, 8);
+  assert.strictEqual(ov.breakdown[1].delta, -1);
+  assert.strictEqual(ov.breakdown[2].betType, 'loser');
+  assert.strictEqual(ov.breakdown[2].delta, 8);
+  console.log('ok — crazy camel & racing finish-line crossing + leg & final scoring breakdown');
 
   /* grey die: one crazy camel carrying racing camels must be the one that moves */
   const grey = JSON.parse(JSON.stringify(s));

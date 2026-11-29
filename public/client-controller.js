@@ -83,49 +83,134 @@
       }
 
       /* ===================================================================
-         PROCEDURAL SOUND FX (Tone.js)
+         SUBTLE TABLETOP SOUND FX (Tone.js — unlocked cleanly on first tap)
          =================================================================== */
       const SoundFX = {
         enabled: true,
         synth: null,
-        ensureSynth() {
-          if (!this.enabled || typeof Tone === 'undefined') return null;
+        chime: null,
+        wood: null,
+        noise: null,
+        unlocked: false,
+        unlock() {
+          if (this.unlocked || typeof Tone === 'undefined') return;
+          try {
+            if (Tone.context.state !== 'running') Tone.start();
+            this.unlocked = true;
+          } catch { /* ignore */ }
+        },
+        ensure() {
+          if (!this.enabled || typeof Tone === 'undefined') return false;
           try {
             if (Tone.context.state !== 'running') Tone.start();
             if (!this.synth) {
               this.synth = new Tone.PolySynth(Tone.Synth, {
-                oscillator: { type: 'triangle' },
-                envelope: { attack: 0.01, decay: 0.14, sustain: 0.04, release: 0.22 }
+                oscillator: { type: 'sine' },
+                envelope: { attack: 0.015, decay: 0.18, sustain: 0.05, release: 0.35 }
               }).toDestination();
-              this.synth.volume.value = -11;
+              this.synth.volume.value = -16;
             }
-            return this.synth;
-          } catch { return null; }
+            if (!this.chime) {
+              this.chime = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: 'triangle' },
+                envelope: { attack: 0.008, decay: 0.22, sustain: 0.02, release: 0.45 }
+              }).toDestination();
+              this.chime.volume.value = -18;
+            }
+            if (!this.wood) {
+              this.wood = new Tone.MembraneSynth({
+                pitchDecay: 0.025,
+                octaves: 2.2,
+                envelope: { attack: 0.004, decay: 0.07, sustain: 0, release: 0.05 }
+              }).toDestination();
+              this.wood.volume.value = -21;
+            }
+            if (!this.noise) {
+              const filter = new Tone.Filter(1400, 'bandpass').toDestination();
+              this.noise = new Tone.NoiseSynth({
+                noise: { type: 'pink' },
+                envelope: { attack: 0.005, decay: 0.065, sustain: 0, release: 0.03 }
+              }).connect(filter);
+              this.noise.volume.value = -22;
+            }
+            return true;
+          } catch { return false; }
         },
         playDice() {
-          const s = this.ensureSynth(); if (!s) return;
+          if (!this.ensure()) return;
           const now = Tone.now();
-          s.triggerAttackRelease('C4', '32n', now);
-          s.triggerAttackRelease('E4', '32n', now + 0.06);
-          s.triggerAttackRelease('G4', '16n', now + 0.12);
+          // Soft wooden pyramid rattle + gentle marimba pop
+          this.noise.triggerAttackRelease('64n', now);
+          this.noise.triggerAttackRelease('64n', now + 0.065);
+          this.wood.triggerAttackRelease('G2', '32n', now + 0.13);
+          this.chime.triggerAttackRelease('D5', '32n', now + 0.18);
+        },
+        playHop() {
+          if (!this.ensure()) return;
+          try {
+            const notes = ['C3', 'D3', 'E3'];
+            this.wood.triggerAttackRelease(notes[Math.floor(Math.random() * notes.length)], '64n', Tone.now());
+          } catch { /* ignore */ }
         },
         playCard() {
-          const s = this.ensureSynth(); if (!s) return;
-          s.triggerAttackRelease('A4', '32n', Tone.now());
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          this.noise.triggerAttackRelease('32n', now);
+          this.synth.triggerAttackRelease('A4', '32n', now + 0.03);
+        },
+        playTile(isOasis) {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          if (isOasis) {
+            this.chime.triggerAttackRelease('E5', '32n', now);
+            this.chime.triggerAttackRelease('G#5', '32n', now + 0.07);
+            this.chime.triggerAttackRelease('B5', '16n', now + 0.14);
+          } else {
+            this.synth.triggerAttackRelease('F4', '16n', now);
+            this.synth.triggerAttackRelease('Db4', '8n', now + 0.10);
+          }
         },
         playCoin() {
-          const s = this.ensureSynth(); if (!s) return;
+          if (!this.ensure()) return;
           const now = Tone.now();
-          s.triggerAttackRelease('B5', '32n', now);
-          s.triggerAttackRelease('E6', '16n', now + 0.07);
+          this.chime.triggerAttackRelease('B5', '32n', now);
+          this.chime.triggerAttackRelease('E6', '16n', now + 0.075);
+        },
+        playConfetti() {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          this.noise.triggerAttackRelease('32n', now);
+          this.chime.triggerAttackRelease('C5', '32n', now + 0.03);
+          this.chime.triggerAttackRelease('E5', '32n', now + 0.09);
+          this.chime.triggerAttackRelease('G5', '32n', now + 0.15);
+          this.chime.triggerAttackRelease('C6', '8n', now + 0.21);
+        },
+        playCrumble() {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          // Subtle dry cookie crunch + soft descending minor sigh
+          this.noise.triggerAttackRelease('64n', now);
+          this.noise.triggerAttackRelease('64n', now + 0.07);
+          this.noise.triggerAttackRelease('32n', now + 0.14);
+          this.synth.triggerAttackRelease('Eb4', '16n', now + 0.06);
+          this.synth.triggerAttackRelease('C4', '8n', now + 0.19);
+        },
+        playYourTurn() {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          this.chime.triggerAttackRelease('G5', '32n', now);
+          this.chime.triggerAttackRelease('C6', '16n', now + 0.09);
         },
         playFanfare() {
-          const s = this.ensureSynth(); if (!s) return;
+          if (!this.ensure()) return;
           const now = Tone.now();
-          s.triggerAttackRelease(['C4', 'E4', 'G4'], '8n', now);
-          s.triggerAttackRelease(['E4', 'G4', 'C5'], '4n', now + 0.18);
+          this.synth.triggerAttackRelease(['C4', 'E4', 'G4'], '8n', now);
+          this.synth.triggerAttackRelease(['F4', 'A4', 'C5'], '8n', now + 0.18);
+          this.chime.triggerAttackRelease(['G4', 'B4', 'D5'], '8n', now + 0.36);
+          this.chime.triggerAttackRelease(['C5', 'E5', 'G5'], '4n', now + 0.54);
         }
       };
+      window.addEventListener('pointerdown', () => SoundFX.unlock(), { passive: true });
 
 /*__SCENE3D__*/
 
@@ -236,6 +321,7 @@
       async function boot() {
         Scene3D.init();
         Scene3D.onBoardClick = handleBoardClick;
+        Scene3D.onHop = () => SoundFX.playHop();
         animate(0);
         bindUI();
         $('player-name-input').value = localStorage.getItem('camelup_v2_name') || 'Explorer';
@@ -702,7 +788,6 @@
           snapSceneToState(st, view);
           renderHud(st, view);
           updateActionButtons();
-          if (st.phase === 'finished') showRaceOutcome(st, view);
           return;
         }
 
@@ -931,7 +1016,7 @@
                 });
                 Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
                 if (tileHit) {
-                  SoundFX.playCoin();
+                  SoundFX.playTile(tileHit.type === 'oasis');
                   Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
                 }
                 if (State.view) {
@@ -1021,8 +1106,8 @@
                     renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
                   }
                 },
-                playPositive: () => SoundFX.playCoin(),
-                playNegative: () => SoundFX.playCard()
+                playPositive: () => SoundFX.playConfetti(),
+                playNegative: () => SoundFX.playCrumble()
               });
 
               // Reconcile any remaining payouts/pieces just in case
@@ -1056,16 +1141,51 @@
               Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
               renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
             } else if (ev.type === 'RACE_SCORED') {
+              // No score card popup for final winner/loser scoring — animate every bet card above the pyramid!
+              hideOutcomeBanner();
               SoundFX.playFanfare();
-              await Scene3D.animatePayouts(p.payouts || [], players);
+              const breakdown = Array.isArray(p.breakdown) ? p.breakdown : [];
+              const appliedTotals = {};
+
+              if (breakdown.length) {
+                await Scene3D.animateFinalScoringBreakdown(breakdown, players, {
+                  onCardStart: (b) => {
+                    if (b.betType === 'loser') State.visualLoserBets = Math.max(0, (State.visualLoserBets || 0) - 1);
+                    else State.visualWinnerBets = Math.max(0, (State.visualWinnerBets || 0) - 1);
+                    Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
+                    const banner = $('turn-banner-text');
+                    if (banner) {
+                      const role = b.betType === 'loser' ? '🐢 Loser Bet' : '🥇 Winner Bet';
+                      banner.textContent = `🏆 Final Scoring — ${b.name} (${role}: ${camelOf(b.camelId).name} ${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}💰)`;
+                    }
+                  },
+                  onCardLanded: (b) => {
+                    appliedTotals[b.playerId] = (appliedTotals[b.playerId] || 0) + b.delta;
+                    const pl = findPl(b.playerId);
+                    if (pl) {
+                      pl.coins = Math.max(0, (pl.coins || 0) + b.delta);
+                      pl.raceCardsLeft = Math.min(5, (pl.raceCardsLeft || 0) + 1);
+                    }
+                    Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'finished', {}, hostSid);
+                    if (State.view) {
+                      renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'finished', hostSid);
+                    }
+                  },
+                  playPositive: () => SoundFX.playConfetti(),
+                  playNegative: () => SoundFX.playCrumble()
+                });
+              }
+
+              // Reconcile any residual payout difference (e.g. legacy events without breakdown)
               (p.payouts || []).forEach((row) => {
+                const rem = row.amount - (appliedTotals[row.playerId] || 0);
+                if (!rem) return;
                 const pl = findPl(row.playerId);
-                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
+                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + rem);
               });
               Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'finished', {}, hostSid);
               if (State.view) {
                 renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'finished', hostSid);
-                showRaceOutcome(State.view.state, State.view);
               }
             }
           }
@@ -1375,12 +1495,23 @@
           banner.textContent = `👁️ Spectating — ${cur ? `${cur.name}'s turn` : 'race ended'}`;
           dot.style.backgroundColor = '#38bdf8';
         } else if (st.phase === 'finished') {
-          banner.textContent = '🏁 Race Complete';
+          const standings = st.finalStandings || [];
+          const winners = standings.filter((p) => (p.rank || 1) === 1);
+          if (winners.length > 1) {
+            banner.textContent = `🏆 ${winners.map((w) => w.name).join(' & ')} Share the Cup (${winners[0].coins}💰)!`;
+          } else if (winners.length === 1) {
+            banner.textContent = `🏆 ${winners[0].name} Wins the Cup (${winners[0].coins}💰)!`;
+          } else {
+            banner.textContent = '🏁 Race Complete';
+          }
           dot.style.backgroundColor = '#34d399';
+          State.wasMyTurn = false;
         } else if (cur) {
           const ch = characterOf(cur.seat != null ? cur.seat : st.currentPlayerIdx);
           const mine = cur.sid === view.you.sid;
           const mySeats = (view.you.seats || []).length;
+          if (mine && !State.wasMyTurn && !State.animating) SoundFX.playYourTurn();
+          State.wasMyTurn = mine;
           banner.textContent = mine
             ? (mySeats > 1 ? `Your turn — ${ch.icon} ${cur.name} (${ch.name})` : `Your turn (${ch.icon} ${cur.name}) — click board or dock`)
             : `${ch.icon} ${cur.name}${cur.isAI ? ' 🤖' : ''} is choosing…`;

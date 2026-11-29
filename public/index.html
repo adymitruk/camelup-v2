@@ -644,49 +644,134 @@
       }
 
       /* ===================================================================
-         PROCEDURAL SOUND FX (Tone.js)
+         SUBTLE TABLETOP SOUND FX (Tone.js — unlocked cleanly on first tap)
          =================================================================== */
       const SoundFX = {
         enabled: true,
         synth: null,
-        ensureSynth() {
-          if (!this.enabled || typeof Tone === 'undefined') return null;
+        chime: null,
+        wood: null,
+        noise: null,
+        unlocked: false,
+        unlock() {
+          if (this.unlocked || typeof Tone === 'undefined') return;
+          try {
+            if (Tone.context.state !== 'running') Tone.start();
+            this.unlocked = true;
+          } catch { /* ignore */ }
+        },
+        ensure() {
+          if (!this.enabled || typeof Tone === 'undefined') return false;
           try {
             if (Tone.context.state !== 'running') Tone.start();
             if (!this.synth) {
               this.synth = new Tone.PolySynth(Tone.Synth, {
-                oscillator: { type: 'triangle' },
-                envelope: { attack: 0.01, decay: 0.14, sustain: 0.04, release: 0.22 }
+                oscillator: { type: 'sine' },
+                envelope: { attack: 0.015, decay: 0.18, sustain: 0.05, release: 0.35 }
               }).toDestination();
-              this.synth.volume.value = -11;
+              this.synth.volume.value = -16;
             }
-            return this.synth;
-          } catch { return null; }
+            if (!this.chime) {
+              this.chime = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: 'triangle' },
+                envelope: { attack: 0.008, decay: 0.22, sustain: 0.02, release: 0.45 }
+              }).toDestination();
+              this.chime.volume.value = -18;
+            }
+            if (!this.wood) {
+              this.wood = new Tone.MembraneSynth({
+                pitchDecay: 0.025,
+                octaves: 2.2,
+                envelope: { attack: 0.004, decay: 0.07, sustain: 0, release: 0.05 }
+              }).toDestination();
+              this.wood.volume.value = -21;
+            }
+            if (!this.noise) {
+              const filter = new Tone.Filter(1400, 'bandpass').toDestination();
+              this.noise = new Tone.NoiseSynth({
+                noise: { type: 'pink' },
+                envelope: { attack: 0.005, decay: 0.065, sustain: 0, release: 0.03 }
+              }).connect(filter);
+              this.noise.volume.value = -22;
+            }
+            return true;
+          } catch { return false; }
         },
         playDice() {
-          const s = this.ensureSynth(); if (!s) return;
+          if (!this.ensure()) return;
           const now = Tone.now();
-          s.triggerAttackRelease('C4', '32n', now);
-          s.triggerAttackRelease('E4', '32n', now + 0.06);
-          s.triggerAttackRelease('G4', '16n', now + 0.12);
+          // Soft wooden pyramid rattle + gentle marimba pop
+          this.noise.triggerAttackRelease('64n', now);
+          this.noise.triggerAttackRelease('64n', now + 0.065);
+          this.wood.triggerAttackRelease('G2', '32n', now + 0.13);
+          this.chime.triggerAttackRelease('D5', '32n', now + 0.18);
+        },
+        playHop() {
+          if (!this.ensure()) return;
+          try {
+            const notes = ['C3', 'D3', 'E3'];
+            this.wood.triggerAttackRelease(notes[Math.floor(Math.random() * notes.length)], '64n', Tone.now());
+          } catch { /* ignore */ }
         },
         playCard() {
-          const s = this.ensureSynth(); if (!s) return;
-          s.triggerAttackRelease('A4', '32n', Tone.now());
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          this.noise.triggerAttackRelease('32n', now);
+          this.synth.triggerAttackRelease('A4', '32n', now + 0.03);
+        },
+        playTile(isOasis) {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          if (isOasis) {
+            this.chime.triggerAttackRelease('E5', '32n', now);
+            this.chime.triggerAttackRelease('G#5', '32n', now + 0.07);
+            this.chime.triggerAttackRelease('B5', '16n', now + 0.14);
+          } else {
+            this.synth.triggerAttackRelease('F4', '16n', now);
+            this.synth.triggerAttackRelease('Db4', '8n', now + 0.10);
+          }
         },
         playCoin() {
-          const s = this.ensureSynth(); if (!s) return;
+          if (!this.ensure()) return;
           const now = Tone.now();
-          s.triggerAttackRelease('B5', '32n', now);
-          s.triggerAttackRelease('E6', '16n', now + 0.07);
+          this.chime.triggerAttackRelease('B5', '32n', now);
+          this.chime.triggerAttackRelease('E6', '16n', now + 0.075);
+        },
+        playConfetti() {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          this.noise.triggerAttackRelease('32n', now);
+          this.chime.triggerAttackRelease('C5', '32n', now + 0.03);
+          this.chime.triggerAttackRelease('E5', '32n', now + 0.09);
+          this.chime.triggerAttackRelease('G5', '32n', now + 0.15);
+          this.chime.triggerAttackRelease('C6', '8n', now + 0.21);
+        },
+        playCrumble() {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          // Subtle dry cookie crunch + soft descending minor sigh
+          this.noise.triggerAttackRelease('64n', now);
+          this.noise.triggerAttackRelease('64n', now + 0.07);
+          this.noise.triggerAttackRelease('32n', now + 0.14);
+          this.synth.triggerAttackRelease('Eb4', '16n', now + 0.06);
+          this.synth.triggerAttackRelease('C4', '8n', now + 0.19);
+        },
+        playYourTurn() {
+          if (!this.ensure()) return;
+          const now = Tone.now();
+          this.chime.triggerAttackRelease('G5', '32n', now);
+          this.chime.triggerAttackRelease('C6', '16n', now + 0.09);
         },
         playFanfare() {
-          const s = this.ensureSynth(); if (!s) return;
+          if (!this.ensure()) return;
           const now = Tone.now();
-          s.triggerAttackRelease(['C4', 'E4', 'G4'], '8n', now);
-          s.triggerAttackRelease(['E4', 'G4', 'C5'], '4n', now + 0.18);
+          this.synth.triggerAttackRelease(['C4', 'E4', 'G4'], '8n', now);
+          this.synth.triggerAttackRelease(['F4', 'A4', 'C5'], '8n', now + 0.18);
+          this.chime.triggerAttackRelease(['G4', 'B4', 'D5'], '8n', now + 0.36);
+          this.chime.triggerAttackRelease(['C5', 'E5', 'G5'], '4n', now + 0.54);
         }
       };
+      window.addEventListener('pointerdown', () => SoundFX.unlock(), { passive: true });
 
       /* ===================================================================
          3D TABLETOP ENGINE (Three.js r128)
@@ -799,31 +884,44 @@
         return tex;
       }
 
-      function makePointsBadgeSprite(text, bgCss = '#065f46', borderCss = '#34d399', textCss = '#ecfdf5') {
+      function makePointsBadgeSprite(text, bgCss = '#065f46', borderCss = '#34d399', textCss = '#ecfdf5', scaleMul = 1.0) {
+        const font = 'bold 34px Inter, sans-serif';
+        const scratch = document.createElement('canvas').getContext('2d');
+        scratch.font = font;
+        const measured = Math.ceil(scratch.measureText(String(text)).width);
+        const w = Math.max(210, measured + 84);
+        const h = 92;
         const c = document.createElement('canvas');
-        c.width = 256; c.height = 84;
+        c.width = w; c.height = h;
         const ctx = c.getContext('2d');
-        const r = 22;
+        const pad = 8;
+        const r = 24;
         ctx.fillStyle = bgCss;
         ctx.beginPath();
-        ctx.moveTo(r, 8); ctx.lineTo(256 - r, 8); ctx.quadraticCurveTo(248, 8, 248, r);
-        ctx.lineTo(248, 76 - r); ctx.quadraticCurveTo(248, 76, 256 - r, 76);
-        ctx.lineTo(r, 76); ctx.quadraticCurveTo(8, 76, 8, 76 - r);
-        ctx.lineTo(8, r); ctx.quadraticCurveTo(8, 8, r, 8);
+        ctx.moveTo(pad + r, pad);
+        ctx.lineTo(w - pad - r, pad);
+        ctx.quadraticCurveTo(w - pad, pad, w - pad, pad + r);
+        ctx.lineTo(w - pad, h - pad - r);
+        ctx.quadraticCurveTo(w - pad, h - pad, w - pad - r, h - pad);
+        ctx.lineTo(pad + r, h - pad);
+        ctx.quadraticCurveTo(pad, h - pad, pad, h - pad - r);
+        ctx.lineTo(pad, pad + r);
+        ctx.quadraticCurveTo(pad, pad, pad + r, pad);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = borderCss;
         ctx.lineWidth = 6;
         ctx.stroke();
         ctx.fillStyle = textCss;
-        ctx.font = 'bold 34px Inter, sans-serif';
+        ctx.font = font;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(text, 128, 43);
+        ctx.fillText(String(text), w / 2, h / 2 + 1);
         const tex = new THREE.CanvasTexture(c);
         const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
         const sp = new THREE.Sprite(mat);
-        sp.scale.set(2.3, 0.76, 1);
+        const unit = (1 / 112) * scaleMul;
+        sp.scale.set(w * unit, h * unit, 1);
         sp.renderOrder = 25;
         return sp;
       }
@@ -2522,10 +2620,10 @@
                 netStr,
                 b.net > 0 ? '#065f46' : (b.net < 0 ? '#7f1d1d' : '#1e293b'),
                 b.net > 0 ? '#fbbf24' : (b.net < 0 ? '#fb7185' : '#94a3b8'),
-                '#fef9c3'
+                '#fef9c3',
+                1.18
               );
-              netSprite.scale.set(3.4, 1.02, 1);
-              netSprite.position.copy(pyramidSpot).add(new THREE.Vector3(0, 2.75, 0));
+              netSprite.position.copy(pyramidSpot).add(new THREE.Vector3(0, 2.8, 0));
               this.scene.add(netSprite);
               this.scoringMeshes.push(netSprite);
               activeBadges.push(netSprite);
@@ -2574,6 +2672,147 @@
                 arcH: 2.0, dur: 0.48, spin: true, removeOnEnd: true
               });
             }));
+
+            await pause(160);
+          }
+        },
+
+        /* Per-card end-of-race spotlight ceremony above the pyramid for Winner (🥇) & Loser (🐢) bets:
+         * 1) Player figurine + their secret finish card (from Winner/Loser pile) FLY UP above the pyramid
+         * 2) Card reveals its camel + +/- score badge + CONFETTI (correct) / CRUMBLING COOKIE (wrong)
+         * 3) Player floats BACK to their seat FIRST (updating coins & leaderboard +/-!)
+         * 4) Finish card flies BACK home to the player's side tray
+         * 5) Next finish bet card! */
+        async animateFinalScoringBreakdown(breakdown, players, { onCardStart, onCardLanded, playPositive, playNegative } = {}) {
+          if (!this.ready || !breakdown || !breakdown.length || document.hidden) {
+            for (const b of (breakdown || [])) {
+              if (onCardStart) onCardStart(b);
+              if (onCardLanded) onCardLanded(b);
+            }
+            return;
+          }
+
+          const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+          const pyramidSpot = new THREE.Vector3(0, 4.15, 0);
+
+          for (const b of breakdown) {
+            const pl = (players || []).find((p) => p.id === b.playerId);
+            const seat = b.seat != null ? b.seat : (pl ? (pl.seat != null ? pl.seat : pl.index) : 0);
+            const st = this.playerStations[seat];
+            if (!st) {
+              if (onCardStart) onCardStart(b);
+              if (onCardLanded) onCardLanded(b);
+              continue;
+            }
+
+            if (onCardStart) onCardStart(b);
+
+            const camDir = new THREE.Vector3();
+            this.camera.getWorldDirection(camDir);
+            camDir.y = 0;
+            if (camDir.lengthSq() < 0.001) camDir.set(0, 0, -1);
+            camDir.normalize();
+            const faceCamYaw = Math.atan2(-camDir.x, -camDir.z);
+
+            const isLoser = b.betType === 'loser';
+            const pile = isLoser ? this.finishPiles.loser : this.finishPiles.winner;
+            const startCardPos = pile ? pile.worldPos.clone().add(new THREE.Vector3(0, 0.35, 0)) : new THREE.Vector3(0, 1.5, 0);
+            const hoverCardPos = pyramidSpot.clone().addScaledVector(camDir, -1.75).add(new THREE.Vector3(0, 0.55, 0));
+
+            const def = CAMEL_DEFS.find((c) => c.id === b.camelId) || CAMEL_DEFS[0];
+            const cardMesh = new THREE.Mesh(
+              new THREE.BoxGeometry(1.12, 0.09, 1.50),
+              new THREE.MeshStandardMaterial({
+                map: makeCardTexture(def.css, isLoser ? '🐢' : '🥇', `${def.name.toUpperCase()} ${isLoser ? 'LOSER' : 'WINNER'}`),
+                roughness: 0.35
+              })
+            );
+            cardMesh.castShadow = true;
+            this.scoringMeshes.push(cardMesh);
+
+            const seatOrigin = new THREE.Vector3(st.group.position.x, 0.15, st.group.position.z);
+            const spotlightFig = this.createCharacterFigurine(seat, !!(pl && pl.isAI));
+            spotlightFig.scale.set(1.18, 1.18, 1.18);
+            const hadHostCrown = !!(st.hostCrown && st.hostCrown.visible);
+            if (st.figure) st.figure.visible = false;
+            if (hadHostCrown) st.hostCrown.visible = false;
+            this.scoringMeshes.push(spotlightFig);
+
+            // BEAT 1: Player + finish bet card fly UP together above the pyramid!
+            const figUp = this.spawnFlight(spotlightFig, seatOrigin, pyramidSpot, {
+              arcH: 2.2, dur: 0.46, spin: false, removeOnEnd: false
+            }).then(() => {
+              spotlightFig.rotation.set(0, faceCamYaw, 0);
+            });
+            const cardUp = this.spawnFlight(cardMesh, startCardPos, hoverCardPos, {
+              arcH: 2.2, dur: 0.46, spin: true, removeOnEnd: false
+            }).then(() => {
+              cardMesh.rotation.set(0.45, faceCamYaw, 0);
+            });
+            await Promise.all([figUp, cardUp]);
+
+            // BEAT 2: Show badges + Confetti (hit) / Crumbling Cookie (miss) + pause!
+            const positive = b.delta >= 0;
+            const roleLabel = isLoser ? '🐢 Loser Bet' : '🥇 Winner Bet';
+            const cardBadge = makePointsBadgeSprite(
+              `${roleLabel}: ${positive ? '+' : '−'}${Math.abs(b.delta)}💰`,
+              positive ? '#065f46' : '#881337',
+              positive ? '#34d399' : '#fb7185',
+              positive ? '#ecfdf5' : '#ffe4e6',
+              1.02
+            );
+            cardBadge.position.copy(hoverCardPos).add(new THREE.Vector3(0, 1.15, 0));
+
+            const nameBadge = makePointsBadgeSprite(
+              `${b.name}: ${positive ? '+' : '−'}${Math.abs(b.delta)}💰`,
+              positive ? '#065f46' : '#7f1d1d',
+              positive ? '#fbbf24' : '#fb7185',
+              '#fef9c3',
+              1.18
+            );
+            nameBadge.position.copy(pyramidSpot).add(new THREE.Vector3(0, 2.85, 0));
+
+            this.scene.add(cardBadge, nameBadge);
+            this.scoringMeshes.push(cardBadge, nameBadge);
+
+            const fxJobs = [];
+            if (positive) {
+              if (playPositive) playPositive();
+              this.spawnConfettiBurst(pyramidSpot.clone().add(new THREE.Vector3(0, 1.25, 0)), 48);
+              fxJobs.push(this.animateCoinToPlayer(pyramidSpot.clone(), seat));
+            } else {
+              if (playNegative) playNegative();
+              fxJobs.push(this.spawnCrumblingCookie(hoverCardPos.clone().add(new THREE.Vector3(0, -0.45, 0))));
+            }
+            await Promise.all([...fxJobs, pause(1350)]);
+
+            // Clear badges
+            [cardBadge, nameBadge].forEach((sp) => {
+              this.scene.remove(sp);
+              const idx = this.scoringMeshes.indexOf(sp);
+              if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+            });
+
+            // BEAT 3: Player floats BACK to their seat FIRST!
+            const figIdx = this.scoringMeshes.indexOf(spotlightFig);
+            if (figIdx !== -1) this.scoringMeshes.splice(figIdx, 1);
+            this.scene.remove(spotlightFig);
+            await this.spawnFlight(spotlightFig, pyramidSpot, seatOrigin, {
+              arcH: 1.8, dur: 0.40, spin: false, removeOnEnd: true
+            });
+            if (st.figure) st.figure.visible = true;
+            if (hadHostCrown) st.hostCrown.visible = true;
+
+            // Update this player's coins & trigger leaderboard +/- fly-out!
+            if (onCardLanded) onCardLanded(b);
+
+            // BEAT 4: Finish card flies BACK home to the player's side tray!
+            const cIdx = this.scoringMeshes.indexOf(cardMesh);
+            if (cIdx !== -1) this.scoringMeshes.splice(cIdx, 1);
+            this.scene.remove(cardMesh);
+            await this.spawnFlight(cardMesh, hoverCardPos, st.cardWorld.clone(), {
+              arcH: 2.0, dur: 0.46, spin: true, removeOnEnd: true
+            });
 
             await pause(160);
           }
@@ -2928,6 +3167,7 @@
               if (u >= 1) {
                 a.segIdx += 1;
                 a.segT = 0;
+                if (this.onHop) this.onHop();
 
                 // Did we just step onto the Mirage / Oasis tile? Pause, flash, fly coin to owner!
                 if (a.tileHit && !a.tileTriggered && a.path[a.segIdx] === a.tileHit.space) {
@@ -3078,6 +3318,7 @@
       async function boot() {
         Scene3D.init();
         Scene3D.onBoardClick = handleBoardClick;
+        Scene3D.onHop = () => SoundFX.playHop();
         animate(0);
         bindUI();
         $('player-name-input').value = localStorage.getItem('camelup_v2_name') || 'Explorer';
@@ -3544,7 +3785,6 @@
           snapSceneToState(st, view);
           renderHud(st, view);
           updateActionButtons();
-          if (st.phase === 'finished') showRaceOutcome(st, view);
           return;
         }
 
@@ -3773,7 +4013,7 @@
                 });
                 Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
                 if (tileHit) {
-                  SoundFX.playCoin();
+                  SoundFX.playTile(tileHit.type === 'oasis');
                   Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
                 }
                 if (State.view) {
@@ -3863,8 +4103,8 @@
                     renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
                   }
                 },
-                playPositive: () => SoundFX.playCoin(),
-                playNegative: () => SoundFX.playCard()
+                playPositive: () => SoundFX.playConfetti(),
+                playNegative: () => SoundFX.playCrumble()
               });
 
               // Reconcile any remaining payouts/pieces just in case
@@ -3898,16 +4138,51 @@
               Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
               renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
             } else if (ev.type === 'RACE_SCORED') {
+              // No score card popup for final winner/loser scoring — animate every bet card above the pyramid!
+              hideOutcomeBanner();
               SoundFX.playFanfare();
-              await Scene3D.animatePayouts(p.payouts || [], players);
+              const breakdown = Array.isArray(p.breakdown) ? p.breakdown : [];
+              const appliedTotals = {};
+
+              if (breakdown.length) {
+                await Scene3D.animateFinalScoringBreakdown(breakdown, players, {
+                  onCardStart: (b) => {
+                    if (b.betType === 'loser') State.visualLoserBets = Math.max(0, (State.visualLoserBets || 0) - 1);
+                    else State.visualWinnerBets = Math.max(0, (State.visualWinnerBets || 0) - 1);
+                    Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
+                    const banner = $('turn-banner-text');
+                    if (banner) {
+                      const role = b.betType === 'loser' ? '🐢 Loser Bet' : '🥇 Winner Bet';
+                      banner.textContent = `🏆 Final Scoring — ${b.name} (${role}: ${camelOf(b.camelId).name} ${b.delta >= 0 ? '+' : '−'}${Math.abs(b.delta)}💰)`;
+                    }
+                  },
+                  onCardLanded: (b) => {
+                    appliedTotals[b.playerId] = (appliedTotals[b.playerId] || 0) + b.delta;
+                    const pl = findPl(b.playerId);
+                    if (pl) {
+                      pl.coins = Math.max(0, (pl.coins || 0) + b.delta);
+                      pl.raceCardsLeft = Math.min(5, (pl.raceCardsLeft || 0) + 1);
+                    }
+                    Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'finished', {}, hostSid);
+                    if (State.view) {
+                      renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'finished', hostSid);
+                    }
+                  },
+                  playPositive: () => SoundFX.playConfetti(),
+                  playNegative: () => SoundFX.playCrumble()
+                });
+              }
+
+              // Reconcile any residual payout difference (e.g. legacy events without breakdown)
               (p.payouts || []).forEach((row) => {
+                const rem = row.amount - (appliedTotals[row.playerId] || 0);
+                if (!rem) return;
                 const pl = findPl(row.playerId);
-                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
+                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + rem);
               });
               Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'finished', {}, hostSid);
               if (State.view) {
                 renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'finished', hostSid);
-                showRaceOutcome(State.view.state, State.view);
               }
             }
           }
@@ -4217,12 +4492,23 @@
           banner.textContent = `👁️ Spectating — ${cur ? `${cur.name}'s turn` : 'race ended'}`;
           dot.style.backgroundColor = '#38bdf8';
         } else if (st.phase === 'finished') {
-          banner.textContent = '🏁 Race Complete';
+          const standings = st.finalStandings || [];
+          const winners = standings.filter((p) => (p.rank || 1) === 1);
+          if (winners.length > 1) {
+            banner.textContent = `🏆 ${winners.map((w) => w.name).join(' & ')} Share the Cup (${winners[0].coins}💰)!`;
+          } else if (winners.length === 1) {
+            banner.textContent = `🏆 ${winners[0].name} Wins the Cup (${winners[0].coins}💰)!`;
+          } else {
+            banner.textContent = '🏁 Race Complete';
+          }
           dot.style.backgroundColor = '#34d399';
+          State.wasMyTurn = false;
         } else if (cur) {
           const ch = characterOf(cur.seat != null ? cur.seat : st.currentPlayerIdx);
           const mine = cur.sid === view.you.sid;
           const mySeats = (view.you.seats || []).length;
+          if (mine && !State.wasMyTurn && !State.animating) SoundFX.playYourTurn();
+          State.wasMyTurn = mine;
           banner.textContent = mine
             ? (mySeats > 1 ? `Your turn — ${ch.icon} ${cur.name} (${ch.name})` : `Your turn (${ch.icon} ${cur.name}) — click board or dock`)
             : `${ch.icon} ${cur.name}${cur.isAI ? ' 🤖' : ''} is choosing…`;

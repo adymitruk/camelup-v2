@@ -732,22 +732,34 @@ function legScoring(state, legNumber, endedBy) {
 function overallScoring(state, winner, loser) {
   const reward = [8, 5, 3, 2, 1];
   const payouts = [];
+  const breakdown = [];
   const lines = [`🏆 Race winner: ${camel(winner).name} · Loser: ${camel(loser).name}`];
 
-  const settle = (bets, target, label) => {
+  const settle = (bets, target, betType) => {
     let correct = 0;
-    bets.forEach((b) => {
+    (bets || []).forEach((b, idx) => {
       const pl = state.players.find((x) => x.id === b.playerId);
       if (!pl) return;
-      if (b.camelId === target) {
-        const pay = reward[Math.min(correct, reward.length - 1)];
+      const isHit = b.camelId === target;
+      const pay = isHit ? reward[Math.min(correct, reward.length - 1)] : -1;
+      if (isHit) {
         correct += 1;
-        payouts.push({ playerId: pl.id, amount: pay });
-        lines.push(`${pl.name} nailed ${label} (${camel(target).name}) +${pay}💰`);
+        lines.push(`${pl.name} nailed ${betType} (${camel(target).name}) +${pay}💰`);
       } else {
-        payouts.push({ playerId: pl.id, amount: -1 });
-        lines.push(`${pl.name} missed ${label} (${camel(b.camelId).name}) −1💰`);
+        lines.push(`${pl.name} missed ${betType} (${camel(b.camelId).name}) −1💰`);
       }
+      payouts.push({ playerId: pl.id, amount: pay });
+      breakdown.push({
+        betType,
+        targetCamelId: target,
+        playerId: pl.id,
+        seat: pl.seat != null ? pl.seat : pl.index,
+        name: pl.name,
+        camelId: b.camelId,
+        correct: isHit,
+        delta: pay,
+        orderIdx: idx
+      });
     });
   };
   settle(state.overallWinnerBets, winner, 'winner');
@@ -781,7 +793,7 @@ function overallScoring(state, winner, loser) {
     lines.push(`🤝 Tie for 1st: ${tiedFirst.map((r) => r.name).join(' & ')} share the cup (${tiedFirst[0].coins}💰 each)!`);
   }
 
-  return { payouts: rows, lines, finalStandings };
+  return { payouts: rows, breakdown, lines, finalStandings };
 }
 
 function raceScoring(state) {
