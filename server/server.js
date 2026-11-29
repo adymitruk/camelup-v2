@@ -309,8 +309,41 @@ function viewFor(tableId, sid, isAdmin = false) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// In-memory pub/sub wakeup per table so every appended event pushes to long-poll clients in <5ms
+const tableWaiters = new Map(); // tableId -> Set<() => void>
+
+function notifyTable(tableId) {
+  const set = tableWaiters.get(tableId);
+  if (!set || !set.size) return;
+  const list = [...set];
+  set.clear();
+  list.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
+}
+
+function waitForTableEvent(tableId, ms, req = null) {
+  return new Promise((resolve) => {
+    let done = false;
+    let set = tableWaiters.get(tableId);
+    if (!set) { set = new Set(); tableWaiters.set(tableId, set); }
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const cur = tableWaiters.get(tableId);
+      if (cur) cur.delete(finish);
+      if (req) req.removeListener('close', finish);
+      resolve();
+    };
+    set.add(finish);
+    const timer = setTimeout(finish, ms);
+    if (req) req.once('close', finish);
+  });
+}
+
 function append(tableId, event, actor) {
-  return store.append(tableId, { type: event.type, payload: event.payload, actor: actor || 'system' });
+  const rec = store.append(tableId, { type: event.type, payload: event.payload, actor: actor || 'system' });
+  notifyTable(tableId);
+  return rec;
 }
 
 function shuffleIds(list) {
@@ -598,9 +631,38 @@ async function route(req, res, pathname, query) {
     return sendJson(res, 200, { ok: true, tables: Object.keys(store.tables()).length, seq: null });
   }
 
-  /* ---------------- public token lookup (for character picker) ---------------- */
+  /* ---------------- public token lookup + live long-poll (for character picker) ---------------- */
 
-  if ((pathname === '/api/table' || pathname === '/api/house') && method === 'GET') {
+  function publicTableInfo(tableId, d, sess) {
+    const st = d.state;
+    const mySeats = sess ? st.seats.filter((r) => r.sid === sess.sid).map((r) => r.seat) : [];
+    return {
+      exists: true,
+      valid: true,
+      tableId,
+      seq: d.seq,
+      label: st.label || tableId,
+      shareToken: st.shareToken || null,
+      phase: st.phase,
+      round: st.round,
+      seatCount: st.seatCount,
+      aiCount: st.aiCount,
+      turnTimeoutSec: st.turnTimeoutSec,
+      tokenExpiresAt: st.tokenExpiresAt || 0,
+      hostSid: st.hostSid || null,
+      mySeats,
+      seats: st.seats.map((row) => ({
+        seat: row.seat,
+        kind: row.kind,
+        name: row.kind === 'human' && !row.sid ? '' : row.name,
+        mine: !!(sess && row.sid && row.sid === sess.sid),
+        isHost: !!(row.kind === 'human' && row.sid && st.hostSid && row.sid === st.hostSid),
+        connected: row.sid ? isConnected(tableId, row.sid) : false
+      }))
+    };
+  }
+
+  if ((pathname === '/api/table' || pathname === '/api/house' || pathname === '/api/table/poll') && method === 'GET') {
     const rawTok = sanitizeToken(query.get('t') || '');
     const sess = playerSession(req);
     const admin = adminSession(req);
@@ -620,37 +682,37 @@ async function route(req, res, pathname, query) {
       return sendJson(res, 200, { exists: true, requiresToken: true, gameCount: ids.length });
     }
 
-    const d = store.load(tableId);
-    if (!d) return sendJson(res, 404, { exists: false, valid: false, error: 'Table no longer exists.' });
-    const st = d.state;
-    const check = isTokenActive(st);
-    if (!check.ok) {
-      return sendJson(res, 403, { exists: true, valid: false, error: check.reason, revoked: !!st.tokenRevoked, expired: !st.tokenRevoked });
+    const loadAndValidate = () => {
+      const d = store.load(tableId);
+      if (!d) return { status: 404, body: { exists: false, valid: false, error: 'Table no longer exists.' } };
+      const st = d.state;
+      const check = isTokenActive(st);
+      if (!check.ok) {
+        return { status: 403, body: { exists: true, valid: false, error: check.reason, revoked: !!st.tokenRevoked, expired: !st.tokenRevoked } };
+      }
+      if (rawTok && st.shareToken && rawTok !== st.shareToken) {
+        return { status: 403, body: { exists: true, valid: false, error: 'This invitation link has been rotated. Ask the host for the new link.' } };
+      }
+      return { status: 200, d };
+    };
+
+    if (pathname === '/api/table/poll') {
+      const since = Number(query.get('since') || 0);
+      const deadline = Date.now() + POLL_HOLD_MS;
+      for (;;) {
+        const resCheck = loadAndValidate();
+        if (resCheck.status !== 200) return sendJson(res, resCheck.status, resCheck.body);
+        if (resCheck.d.seq !== since || Date.now() >= deadline || req.destroyed) {
+          return sendJson(res, 200, { ...publicTableInfo(tableId, resCheck.d, sess), polled: true });
+        }
+        const rem = Math.max(50, deadline - Date.now());
+        await waitForTableEvent(tableId, rem, req);
+      }
     }
-    if (rawTok && st.shareToken && rawTok !== st.shareToken) {
-      return sendJson(res, 403, { exists: true, valid: false, error: 'This invitation link has been rotated. Ask the host for the new link.' });
-    }
-    const mySeats = sess ? st.seats.filter((r) => r.sid === sess.sid).map((r) => r.seat) : [];
-    return sendJson(res, 200, {
-      exists: true,
-      valid: true,
-      tableId,
-      label: st.label || tableId,
-      phase: st.phase,
-      round: st.round,
-      seatCount: st.seatCount,
-      aiCount: st.aiCount,
-      turnTimeoutSec: st.turnTimeoutSec,
-      tokenExpiresAt: st.tokenExpiresAt || 0,
-      mySeats,
-      seats: st.seats.map((row) => ({
-        seat: row.seat,
-        kind: row.kind,
-        name: row.kind === 'human' && !row.sid ? '' : row.name,
-        mine: !!(sess && row.sid && row.sid === sess.sid),
-        connected: row.sid ? isConnected(tableId, row.sid) : false
-      }))
-    });
+
+    const resCheck = loadAndValidate();
+    if (resCheck.status !== 200) return sendJson(res, resCheck.status, resCheck.body);
+    return sendJson(res, 200, publicTableInfo(tableId, resCheck.d, sess));
   }
 
   /* ---------------- join / pick character / spectate / add local player ---------------- */
@@ -916,11 +978,11 @@ async function route(req, res, pathname, query) {
       advanceBots(tableId);
       const d = store.load(tableId);
       if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-      if (d.seq !== since || Date.now() >= deadline) {
+      if (d.seq !== since || Date.now() >= deadline || req.destroyed) {
         view = viewFor(tableId, sid, !!admin);
         break;
       }
-      await sleep(POLL_TICK_MS);
+      await waitForTableEvent(tableId, POLL_TICK_MS, req);
     }
     return sendJson(res, 200, view ? { ...view, polled: true } : { error: 'Table not found.' });
   }

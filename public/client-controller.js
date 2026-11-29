@@ -196,7 +196,7 @@
       }
 
       function shareToken() {
-        return (State.view && State.view.shareToken) || State.inviteToken || '';
+        return State.inviteToken || (State.view && State.view.shareToken) || '';
       }
 
       function buildInviteUrl(token) {
@@ -261,7 +261,8 @@
       }
 
       function showBaseEntry() {
-        State.polling = false;
+        stopPickerPoll();
+        stopTablePoll();
         $('token-gate-overlay').classList.remove('hidden');
         $('gate-card').classList.remove('hidden');
         $('unpeek-btn').classList.add('hidden');
@@ -276,9 +277,50 @@
         Scene3D.orbit.autoRotate = true;
       }
 
+      let pickerPollGen = 0;
+
+      function stopPickerPoll() {
+        pickerPollGen += 1;
+      }
+
+      async function startPickerPoll(token, initialSeq, isAddingLocal = false) {
+        const myGen = ++pickerPollGen;
+        let since = Number(initialSeq) || 0;
+        while (myGen === pickerPollGen) {
+          try {
+            const info = await api(`api/table/poll?t=${encodeURIComponent(token)}&since=${since}`);
+            if (myGen !== pickerPollGen) return;
+            if (info && info.valid && info.seq !== since) {
+              since = info.seq;
+              Scene3D.syncLobbySeats(info.seats || [], info.hostSid);
+              renderCharacterPicker(info, isAddingLocal, true);
+            }
+          } catch (err) {
+            if (myGen !== pickerPollGen) return;
+            if (err.status === 403 || err.status === 404) {
+              $('join-error').textContent = err.message || 'Invitation link is no longer valid.';
+              $('join-error').classList.remove('hidden');
+              $('join-btn').classList.add('hidden');
+              return;
+            }
+            await sleep(1500);
+          }
+        }
+      }
+
       async function openTokenEntry(token) {
-        State.polling = false;
+        stopPickerPoll();
+        stopTablePoll();
+        // Always clear any previous table's cached view/polling state when opening a token link!
+        State.view = null;
+        State.tableId = null;
+        State.sceneReady = false;
+        State.animQueue = [];
+        State.animating = false;
+        State.renamingSeat = null;
+        State.pendingRenameCommit = null;
         State.addingLocal = false;
+        State.inviteToken = token || '';
         $('token-gate-overlay').classList.remove('hidden');
         $('gate-card').classList.remove('hidden');
         $('unpeek-btn').classList.add('hidden');
@@ -294,8 +336,9 @@
         try {
           const info = await api(`api/table?t=${encodeURIComponent(token)}`);
           State.tableId = info.tableId;
+          if (info.shareToken) State.inviteToken = info.shareToken;
           // Render the 3D characters around the board immediately so you see who's seated!
-          Scene3D.syncLobbySeats(info.seats || []);
+          Scene3D.syncLobbySeats(info.seats || [], info.hostSid);
 
           // If this browser already holds seat(s) at THIS table, resume directly!
           if (info.mySeats && info.mySeats.length > 0) {
@@ -307,7 +350,8 @@
             } catch { /* fall through to picker */ }
           }
 
-          renderCharacterPicker(info);
+          renderCharacterPicker(info, false, false);
+          startPickerPoll(token, info.seq, false);
         } catch (err) {
           $('gate-subtitle').textContent = 'Invitation Invalid';
           $('invite-title').textContent = 'Access Denied';
@@ -322,19 +366,31 @@
         }
       }
 
-      function renderCharacterPicker(info, isAddingLocal = false) {
+      function renderCharacterPicker(info, isAddingLocal = false, isLiveUpdate = false) {
         const rows = [...(info.seats || [])].sort((a, b) => a.seat - b.seat);
         const free = rows.filter((r) => r.kind === 'human' && !r.name);
+        const prevChoice = State.chosenSeat;
+
+        // If another player just claimed the character we had highlighted, notify clearly!
+        if (isLiveUpdate && prevChoice !== undefined) {
+          const prevRow = rows.find((r) => r.seat === prevChoice);
+          if (prevRow && prevRow.kind === 'human' && prevRow.name && !prevRow.mine) {
+            showToast(`${prevRow.name} just chose ${characterOf(prevChoice).name}!`, 'info');
+          }
+        }
 
         $('gate-subtitle').textContent = isAddingLocal
           ? 'Pick another character on this screen'
-          : (info.phase === 'lobby' ? 'Choose your character' : (info.phase === 'playing' ? 'Race in progress — watch live!' : 'Race finished'));
+          : (info.phase === 'lobby' ? 'Choose your character (live synced)' : (info.phase === 'playing' ? 'Race in progress — watch live!' : 'Race finished'));
         $('invite-title').textContent = info.label || 'Camel Up Table';
         $('invite-label').textContent = `${rows.length} seats · ${info.aiCount} robot${info.aiCount === 1 ? '' : 's'} · ${formatExpiry(info.tokenExpiresAt)}`;
 
         const grid = $('seat-grid');
         grid.innerHTML = '';
-        State.chosenSeat = undefined;
+
+        // Keep previously selected character if it is still open; otherwise auto-select the first open seat
+        const prevStillOpen = prevChoice !== undefined && free.some((r) => r.seat === prevChoice);
+        State.chosenSeat = prevStillOpen ? prevChoice : (free.length ? free[0].seat : undefined);
 
         rows.forEach((row) => {
           const ch = characterOf(row.seat);
@@ -352,8 +408,8 @@
             btn.className = `${base} bg-black/30 border-amber-500/15 taken`;
             btn.disabled = true;
             btn.innerHTML = `<div class="flex items-center justify-between text-[10px] uppercase tracking-wider" style="color:${ch.color}">
-                <span>${ch.icon} ${ch.name}</span><span>${row.mine ? 'yours' : 'taken'}</span></div>
-              <div class="text-xs font-semibold text-amber-100/75 truncate">${esc(row.name)}</div>`;
+                <span>${ch.icon} ${ch.name}</span><span>${row.mine ? 'yours' : (row.isHost ? '👑 host' : 'taken')}</span></div>
+              <div class="text-xs font-semibold text-amber-100/75 truncate">${row.isHost ? '👑 ' : ''}${esc(row.name)}</div>`;
           } else {
             btn.className = `${base} bg-amber-500/10 hover:bg-amber-500/25 border-amber-400/35 cursor-pointer`;
             btn.innerHTML = `<div class="flex items-center justify-between text-[10px] uppercase tracking-wider font-bold" style="color:${ch.color}">
@@ -365,10 +421,8 @@
               btn.classList.add('mine');
               State.chosenSeat = row.seat;
             });
-            // Pre-select the first available character so one click joins!
-            if (State.chosenSeat === undefined) {
+            if (State.chosenSeat === row.seat) {
               btn.classList.add('mine');
-              State.chosenSeat = row.seat;
             }
           }
           grid.appendChild(btn);
@@ -390,6 +444,7 @@
         const watchBtn = $('watch-btn');
         watchBtn.classList.toggle('hidden', !canWatch);
         watchBtn.onclick = async () => {
+          stopPickerPoll();
           try {
             const view = await api('api/join', {
               method: 'POST',
@@ -405,35 +460,43 @@
         };
 
         $('cancel-add-local-btn').classList.toggle('hidden', !isAddingLocal);
-        $('join-error').classList.add('hidden');
-        setConn('Ready', true);
+        if (!isLiveUpdate) $('join-error').classList.add('hidden');
+        setConn('Live', true);
       }
 
       async function joinTable() {
-        const name = $('player-name-input').value.trim() || characterOf(State.chosenSeat || 0).name;
+        const chosen = State.chosenSeat;
+        const name = $('player-name-input').value.trim() || characterOf(chosen || 0).name;
         if (!State.addingLocal) localStorage.setItem('camelup_v2_name', name);
         $('join-btn').disabled = true;
         try {
+          const tok = State.inviteToken || shareToken();
           const view = await api('api/join', {
             method: 'POST',
             body: {
               name,
-              seat: State.chosenSeat,
-              token: shareToken(),
+              seat: chosen,
+              token: tok,
               tableId: State.tableId,
               addLocal: !!State.addingLocal
             }
           });
+          stopPickerPoll();
           State.addingLocal = false;
           State.tableId = view.tableId;
           if (view.shareToken) setUrlToken(view.shareToken);
           startHeartbeat();
           enterTable(view);
-          showToast(`${name} joined as ${characterOf(State.chosenSeat || 0).name}!`, 'success');
+          showToast(`${name} joined as ${characterOf(chosen || 0).name}!`, 'success');
         } catch (err) {
           $('join-error').textContent = err.message;
           $('join-error').classList.remove('hidden');
           $('join-btn').disabled = false;
+          // Refresh picker immediately in case another player grabbed that character simultaneously
+          try {
+            const fresh = await api(`api/table?t=${encodeURIComponent(State.inviteToken || shareToken())}`);
+            renderCharacterPicker(fresh, !!State.addingLocal, true);
+          } catch { /* ignore */ }
         }
       }
 
@@ -459,17 +522,29 @@
          =================================================================== */
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-      function connect() {
-        if (State.polling) return;
-        State.polling = true;
-        pollLoop();
+      let tablePollGen = 0;
+
+      function stopTablePoll() {
+        tablePollGen += 1;
+        State.polling = false;
       }
 
-      async function pollLoop() {
-        if (!State.polling || !State.tableId) { State.polling = false; return; }
+      function connect() {
+        const myGen = ++tablePollGen;
+        State.polling = true;
+        pollLoop(myGen);
+      }
+
+      async function pollLoop(myGen) {
+        if (myGen !== tablePollGen || !State.polling || !State.tableId) {
+          if (myGen === tablePollGen) State.polling = false;
+          return;
+        }
+        const polledTableId = State.tableId;
         try {
-          const since = State.view ? State.view.seq : 0;
-          const view = await api(`api/poll?table=${encodeURIComponent(State.tableId)}&since=${since}`);
+          const since = State.view && State.view.tableId === polledTableId ? State.view.seq : 0;
+          const view = await api(`api/poll?table=${encodeURIComponent(polledTableId)}&since=${since}`);
+          if (myGen !== tablePollGen || State.tableId !== polledTableId) return;
           if (view && (view.seq > since || view.phase !== (State.view && State.view.phase))) {
             render(view);
           } else if (view && view.seq === since && view.phase !== 'lobby') {
@@ -477,6 +552,7 @@
           }
           setConn('Live', true);
         } catch (err) {
+          if (myGen !== tablePollGen || State.tableId !== polledTableId) return;
           if (err.status === 401 || err.status === 403) {
             State.polling = false;
             setConn('Access ended', false);
@@ -488,7 +564,7 @@
           setConn('Reconnecting…', false);
           await sleep(1200);
         }
-        setTimeout(pollLoop, 50);
+        if (myGen === tablePollGen) setTimeout(() => pollLoop(myGen), 50);
       }
 
       async function refresh() {
@@ -552,6 +628,9 @@
         }
 
         State.addingLocal = false;
+        State.renamingSeat = null;
+        State.pendingRenameCommit = null;
+        stopPickerPoll();
         $('token-gate-overlay').classList.add('hidden');
         const hud = $('game-hud');
         hud.classList.remove('hidden');
@@ -1768,6 +1847,11 @@
 
           if (joinAsHost && res.view) {
             closeAdmin();
+            stopPickerPoll();
+            stopTablePoll();
+            State.sceneReady = false;
+            State.animQueue = [];
+            State.animating = false;
             State.tableId = res.tableId;
             setUrlToken(res.shareToken);
             startHeartbeat();
@@ -1776,7 +1860,7 @@
           } else {
             await loadAdminGames();
             await loadImportantEvents();
-            copyText(url, `Friends link (${res.shareToken}) copied`);
+            copyText(url, `Friends link (${res.shareToken}) copied — tap 🐪 Open to join it or 📱 QR to share`);
           }
         } catch (err) {
           showToast(err.message, 'error');
@@ -1891,17 +1975,20 @@
           if (!State.view) return;
           State.addingLocal = true;
           try {
-            const info = await api(`api/table?t=${encodeURIComponent(shareToken())}`);
+            const tok = shareToken();
+            const info = await api(`api/table?t=${encodeURIComponent(tok)}`);
             $('gate-lobby-view').classList.add('hidden');
             $('gate-join-view').classList.remove('hidden');
             $('player-name-input').value = '';
-            renderCharacterPicker(info, true);
+            renderCharacterPicker(info, true, false);
+            startPickerPoll(tok, info.seq, true);
           } catch (err) {
             State.addingLocal = false;
             showToast(err.message, 'error');
           }
         });
         $('cancel-add-local-btn').addEventListener('click', () => {
+          stopPickerPoll();
           State.addingLocal = false;
           if (State.view) showLobby(State.view);
         });
