@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Camel Up v2 — Live Table</title>
+  <title>Camel Up v2 — 3D Live Table</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,85 +19,100 @@
     #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; touch-action: none; }
     canvas { display: block; width: 100%; height: 100%; }
     .desert-panel {
-      background: linear-gradient(145deg, rgba(35, 22, 12, 0.88), rgba(20, 13, 7, 0.92));
-      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(245, 185, 86, 0.32);
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 228, 168, 0.14);
+      background: linear-gradient(145deg, rgba(35, 22, 12, 0.84), rgba(20, 13, 7, 0.88));
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(245, 185, 86, 0.30);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 228, 168, 0.14);
     }
-    .game-btn { position: relative; transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45), 0 8px 16px rgba(0, 0, 0, 0.35); }
-    .game-btn:hover:not(:disabled) { transform: translateY(-2px); filter: brightness(1.08); box-shadow: 0 6px 0 rgba(0, 0, 0, 0.45), 0 12px 20px rgba(0, 0, 0, 0.4); }
-    .game-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45), 0 4px 8px rgba(0, 0, 0, 0.35); }
-    .game-btn:disabled { opacity: 0.45; cursor: not-allowed; filter: grayscale(0.4); }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.05); border-radius: 999px; }
+    .game-btn { position: relative; transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.45), 0 6px 12px rgba(0, 0, 0, 0.3); }
+    .game-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+    .game-btn:active:not(:disabled) { transform: translateY(2px); }
+    .game-btn:disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.45); }
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); border-radius: 999px; }
     ::-webkit-scrollbar-thumb { background: rgba(245, 185, 86, 0.35); border-radius: 999px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(245, 185, 86, 0.6); }
-    @keyframes pulseGlow { 0%,100% { box-shadow: 0 0 12px rgba(245,158,11,.35); } 50% { box-shadow: 0 0 20px rgba(245,158,11,.75); } }
+    @keyframes pulseGlow { 0%,100% { box-shadow: 0 0 10px rgba(245,158,11,.35); } 50% { box-shadow: 0 0 18px rgba(245,158,11,.80); } }
     .active-turn-glow { animation: pulseGlow 2s infinite; }
-    @keyframes slideUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
-    .animate-slide-up { animation: slideUp .25s ease-out forwards; }
+    @keyframes slideUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    .animate-slide-up { animation: slideUp .22s ease-out forwards; }
     .seat-btn { text-align: left; transition: transform .12s ease, filter .12s ease; }
-    .seat-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.1); }
+    .seat-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.12); }
     .seat-btn.taken { opacity: .55; }
-    .seat-btn.mine { outline: 2px solid rgba(251,191,36,.9); }
+    .seat-btn.mine { outline: 2px solid rgba(251,191,36,.95); background: rgba(245,158,11,.22); }
   </style>
 </head>
 <body>
 
+  <!-- 3D WebGL Viewport (always live, always orbitable) -->
   <div id="canvas-container"></div>
-  <div id="toast-container" class="fixed top-24 sm:top-20 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none w-[92%] max-w-md"></div>
 
-  <!-- ===================== 1. ENTRY / LOBBY ===================== -->
-  <div id="token-gate-overlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
-    <div class="desert-panel rounded-3xl w-full max-w-lg p-6 sm:p-8 animate-slide-up relative overflow-hidden max-h-[96vh] overflow-y-auto">
-      <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-600 via-yellow-300 to-amber-600"></div>
+  <!-- Non-blocking toast notifications -->
+  <div id="toast-container" class="fixed top-16 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-1.5 pointer-events-none w-[92%] max-w-md"></div>
 
-      <div class="flex items-center justify-between mb-4">
+  <!-- ===================== 1. ENTRY / CHARACTER PICKER / LOBBY ===================== -->
+  <!-- Translucent backdrop so the 3D board & 3D characters stay visible behind it -->
+  <div id="token-gate-overlay" class="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-4 bg-black/30 pointer-events-none">
+    <div id="gate-card" class="desert-panel rounded-3xl w-full max-w-lg p-5 sm:p-6 animate-slide-up relative max-h-[92vh] overflow-y-auto pointer-events-auto">
+      <div class="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-amber-600 via-yellow-300 to-amber-600 rounded-t-3xl"></div>
+
+      <div class="flex items-center justify-between mb-3">
         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
           <span id="conn-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
           <span id="conn-status">Connecting…</span>
         </span>
-        <button id="open-admin-from-gate" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition flex items-center gap-1.5 cursor-pointer">
-          <span>🔐</span> Admin
+        <div class="flex items-center gap-1.5">
+          <button id="toggle-peek-btn" type="button" class="hidden px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-stone-800/80 hover:bg-stone-700 text-amber-200 border border-amber-500/25">👁 Board</button>
+          <button id="open-admin-from-gate" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition flex items-center gap-1.5 cursor-pointer">
+            <span>🔐</span> Admin
+          </button>
+        </div>
+      </div>
+
+      <div class="text-center mb-4">
+        <h1 class="font-display text-2xl sm:text-3xl font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500">
+          🐪 CAMEL UP v2
+        </h1>
+        <p id="gate-subtitle" class="text-xs text-amber-200/75 mt-0.5">3D Live Tabletop</p>
+      </div>
+
+      <!-- BASE URL (NO TOKEN) -->
+      <div id="gate-base-view" class="hidden text-center space-y-3 py-2">
+        <div class="rounded-2xl bg-black/35 border border-amber-500/20 p-4">
+          <p id="base-msg-title" class="text-sm font-semibold text-amber-100 mb-1">Host Control</p>
+          <p id="base-msg-body" class="text-xs text-amber-200/70 leading-relaxed">
+            Open <strong>Admin</strong> to set your password once, create a game table, and copy its invitation link (<code>?t=CML-…</code>) for your friends.
+          </p>
+        </div>
+        <button id="base-open-admin-btn" type="button" class="game-btn w-full py-3 rounded-2xl font-display font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+          🔐 Open Admin Console
         </button>
       </div>
 
-      <div class="text-center mb-5">
-        <div class="text-4xl mb-2">🐪🏜️🎲</div>
-        <h1 class="font-display text-3xl sm:text-4xl font-extrabold tracking-wide text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-300 to-amber-500">
-          CAMEL UP v2
-        </h1>
-        <p id="gate-subtitle" class="text-xs sm:text-sm text-amber-200/75 mt-1">Live multiplayer table</p>
-      </div>
-
-      <!-- JOIN -->
-      <div id="gate-join-view">
-        <div id="invite-banner" class="hidden mb-4 rounded-xl bg-amber-500/10 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-200/80 flex items-center justify-between gap-2">
-          <span>Table</span>
-          <span id="invite-label" class="text-amber-200">—</span>
+      <!-- CHARACTER PICKER POP-UP (when opening a valid ?t= link) -->
+      <div id="gate-join-view" class="hidden">
+        <div id="invite-banner" class="mb-3 rounded-xl bg-amber-500/10 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-200/85 flex items-center justify-between gap-2">
+          <span id="invite-title" class="font-semibold text-amber-200">Table</span>
+          <span id="invite-label" class="text-amber-200/80">—</span>
         </div>
 
-        <div id="no-game-box" class="hidden mb-4 rounded-xl bg-black/35 border border-amber-500/20 p-4 text-center">
-          <p class="text-sm font-semibold text-amber-100 mb-1">No game set up yet</p>
-          <p class="text-[11px] text-amber-200/60">The host opens the admin panel and creates the table here.</p>
-        </div>
-
-        <label for="player-name-input" class="block text-xs font-semibold uppercase tracking-wider text-amber-300 mb-2">Your name</label>
+        <label for="player-name-input" class="block text-[11px] font-semibold uppercase tracking-wider text-amber-300 mb-1.5">Your name</label>
         <input id="player-name-input" type="text" value="Explorer" maxlength="16" autocomplete="off"
-          class="w-full px-4 py-3 mb-4 rounded-xl bg-stone-950/90 border border-amber-500/35 text-amber-100 placeholder-amber-200/30 text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25" />
+          class="w-full px-3.5 py-2.5 mb-3 rounded-xl bg-stone-950/90 border border-amber-500/35 text-amber-100 placeholder-amber-200/30 text-sm focus:outline-none focus:border-amber-400" />
 
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Pick your character</span>
-          <span id="seat-availability" class="text-[11px] text-amber-200/60"></span>
+        <div class="flex items-center justify-between mb-1.5">
+          <span id="seat-grid-label" class="text-[11px] font-semibold uppercase tracking-wider text-amber-300">Choose your character</span>
+          <span id="seat-availability" class="text-[11px] text-amber-200/65"></span>
         </div>
-        <div id="seat-grid-label" class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1.5">Choose your character</div>
-        <div id="seat-grid" class="grid grid-cols-2 gap-2 mb-4"></div>
+        <div id="seat-grid" class="grid grid-cols-2 gap-2 mb-3"></div>
 
+        <button id="join-btn" type="button" class="game-btn w-full py-3 rounded-2xl font-display font-bold text-sm tracking-wide text-stone-950 bg-gradient-to-b from-emerald-300 via-emerald-400 to-emerald-500 flex items-center justify-center gap-2">
+          <span>🐪</span> Join as Character
+        </button>
         <button id="watch-btn" type="button" class="w-full mt-2 py-2.5 rounded-xl font-semibold text-xs text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 hidden">
           👁️ Watch the race
         </button>
-        <button id="join-btn" type="button" class="game-btn w-full py-3.5 rounded-2xl font-display font-bold text-base tracking-wide text-stone-950 bg-gradient-to-b from-emerald-300 via-emerald-400 to-emerald-500 flex items-center justify-center gap-2">
-          <span>🐪</span> Take a seat
+        <button id="cancel-add-local-btn" type="button" class="w-full mt-2 py-2 rounded-xl font-semibold text-xs text-amber-200/80 bg-stone-800/80 hover:bg-stone-700 border border-amber-500/20 hidden">
+          ← Back to lobby
         </button>
         <p id="join-error" class="text-xs text-rose-400 mt-2 hidden"></p>
       </div>
@@ -105,19 +120,24 @@
       <!-- LOBBY -->
       <div id="gate-lobby-view" class="hidden">
         <div class="flex items-center justify-between mb-2">
-          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Table seats</span>
-          <span id="lobby-status" class="text-[11px] text-amber-200/60"></span>
+          <span id="lobby-table-name" class="text-xs font-semibold uppercase tracking-wider text-amber-300">Table seats</span>
+          <span id="lobby-status" class="text-[11px] text-amber-200/65"></span>
         </div>
-        <div id="lobby-seats" class="space-y-2 mb-4"></div>
+        <div id="lobby-seats" class="space-y-1.5 mb-3"></div>
 
-        <div id="host-controls" class="hidden bg-black/35 rounded-2xl p-4 border border-amber-500/20 mb-3">
-          <div class="grid grid-cols-2 gap-2 mb-3">
-            <button id="add-human-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">+ Human player</button>
-            <button id="add-robot-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-100 bg-gradient-to-b from-sky-600 to-blue-800">+ Robot</button>
+        <!-- Shared-screen local player button (when open human seats exist) -->
+        <button id="add-local-player-btn" type="button" class="hidden w-full mb-3 py-2 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30">
+          + Pick another character (this screen)
+        </button>
+
+        <div id="host-controls" class="hidden bg-black/35 rounded-2xl p-3.5 border border-amber-500/20 mb-3">
+          <div class="grid grid-cols-2 gap-2 mb-2.5">
+            <button id="add-human-seat" type="button" class="game-btn py-2 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">+ Human seat</button>
+            <button id="add-robot-seat" type="button" class="game-btn py-2 rounded-xl font-bold text-xs text-stone-100 bg-gradient-to-b from-sky-600 to-blue-800">+ Robot</button>
           </div>
-          <div class="flex items-center justify-between gap-2 mb-3">
-            <label for="lobby-timer" class="text-[11px] text-amber-200/70">Turn timer (random move when it runs out)</label>
-            <select id="lobby-timer" class="px-2 py-1.5 rounded-lg bg-stone-950 border border-amber-500/30 text-xs text-amber-100">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <label for="lobby-timer" class="text-[11px] text-amber-200/75">Turn timer</label>
+            <select id="lobby-timer" class="px-2 py-1 rounded-lg bg-stone-950 border border-amber-500/30 text-xs text-amber-100">
               <option value="0">off</option>
               <option value="15">15 s</option>
               <option value="30" selected>30 s</option>
@@ -126,38 +146,230 @@
               <option value="120">2 min</option>
             </select>
           </div>
-          <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">
+          <button id="start-game-btn" type="button" class="game-btn w-full py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">
             ▶ Start the race
           </button>
-          <p id="host-hint" class="text-[11px] text-amber-200/55 mt-2 leading-relaxed"></p>
+          <p id="host-hint" class="text-[11px] text-amber-200/60 mt-1.5"></p>
         </div>
 
-        <div id="lobby-waiting" class="hidden text-center text-xs text-amber-200/70 bg-black/25 rounded-2xl p-4 mb-3 border border-amber-500/15">
+        <div id="lobby-waiting" class="hidden text-center text-xs text-amber-200/75 bg-black/25 rounded-2xl p-3 mb-3 border border-amber-500/15">
           Waiting for the host to start the race…
         </div>
 
-        <div class="pt-3 border-t border-amber-500/15">
-          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Share this invitation link</label>
-          <div class="flex gap-2">
-            <input id="lobby-invite-link" type="text" readonly class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-[11px] font-mono text-amber-200/80" />
-            <button id="copy-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Copy</button>
-            <button id="rotate-invite-btn" type="button" title="Invalidate the old link and issue a new one" class="px-3 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold border border-amber-500/20">↻</button>
+        <div class="pt-2.5 border-t border-amber-500/15">
+          <div class="flex items-center justify-between mb-1">
+            <label class="text-[10px] uppercase tracking-wider text-amber-300/80">Invitation link (includes token)</label>
+            <span id="lobby-token-expiry" class="text-[10px] text-amber-200/60"></span>
           </div>
-          <p class="text-[10px] text-amber-200/50 mt-1">The token in the link is the invitation. Rotate it to revoke every link you have shared.</p>
+          <div class="flex gap-1.5">
+            <input id="lobby-invite-link" type="text" readonly class="flex-1 px-2.5 py-1.5 rounded-xl bg-stone-950 border border-amber-500/30 text-[11px] font-mono text-amber-200/85" />
+            <button id="copy-invite-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Copy</button>
+            <button id="rotate-invite-btn" type="button" title="Generate new token (invalidates old link)" class="px-2.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold border border-amber-500/20">↻</button>
+            <button id="revoke-invite-btn" type="button" title="Revoke invitation link" class="px-2.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-xs font-semibold border border-rose-400/30">🚫</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Floating restore pill when peeking at the 3D board during lobby -->
+    <button id="unpeek-btn" type="button" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 pointer-events-auto game-btn px-5 py-2.5 rounded-full font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+      🐪 Show Lobby
+    </button>
+  </div>
+
+  <!-- ===================== 2. IN-GAME HUD (ZERO OBSCURING DIALOGS) ===================== -->
+  <div id="game-hud" class="fixed inset-0 z-20 pointer-events-none hidden flex-col justify-between p-2 sm:p-3">
+    <!-- TOP BAR -->
+    <div class="flex flex-wrap items-center justify-between gap-1.5 pointer-events-auto">
+      <!-- Left: Compact Leg + Tickets + Dice pills -->
+      <div class="desert-panel rounded-2xl px-3 py-1.5 flex items-center gap-2.5">
+        <div class="flex items-center gap-2">
+          <span class="font-display font-bold text-xs sm:text-sm text-amber-300">CAMEL UP</span>
+          <span class="text-[11px] text-amber-200/80">L<strong id="hud-leg-num" class="text-amber-300">1</strong></span>
+          <span class="text-[11px] text-amber-200/80">🎟<strong id="hud-dice-left" class="text-amber-300">5</strong>/5</span>
+        </div>
+        <div id="hud-dice-pills" class="hidden sm:flex items-center gap-1 pl-2 border-l border-amber-500/20"></div>
+      </div>
+
+      <!-- Center: Compact Players Strip (color + presence + coins + tickets) -->
+      <div id="hud-players-strip" class="desert-panel rounded-2xl px-2 py-1 flex items-center gap-1.5 overflow-x-auto max-w-full"></div>
+
+      <!-- Right: Icon Controls -->
+      <div class="desert-panel rounded-2xl px-2 py-1 flex items-center gap-1">
+        <button id="btn-cam-reset" type="button" title="Reset Camera" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🎥</button>
+        <button id="btn-sound-toggle" type="button" title="Toggle Sound" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🔊</button>
+        <button id="btn-toggle-drawer" type="button" title="Standings & Log" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">📜</button>
+        <button id="btn-rules" type="button" title="Rules" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">📖</button>
+        <button id="btn-hud-admin" type="button" title="Admin Console" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🛡️</button>
+      </div>
+    </div>
+
+    <!-- MIDDLE: Persistent left Scoreboard + non-blocking right-edge drawers (center 3D board stays 100% open!) -->
+    <div class="relative flex-1 pointer-events-none">
+      <!-- ALWAYS-VISIBLE SCOREBOARD (left edge: Camel Race Positions + Player Standings) -->
+      <div id="hud-scoreboard" class="absolute top-2 left-0 w-44 sm:w-48 desert-panel rounded-2xl p-2.5 pointer-events-auto flex flex-col gap-2 max-h-[66vh] overflow-y-auto">
+        <div>
+          <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-amber-300 font-bold mb-1">
+            <span>🐪 Positions</span>
+            <button id="toggle-scoreboard-compact" type="button" title="Collapse/Expand Scoreboard" class="text-[10px] px-1 rounded bg-stone-800/80 text-amber-200/80 sm:hidden">▾</button>
+          </div>
+          <div id="scoreboard-camels" class="space-y-1 text-[11px]"></div>
+        </div>
+        <div id="scoreboard-players-wrap" class="pt-1.5 border-t border-amber-500/20">
+          <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-amber-300 font-bold mb-1">
+            <span>🏆 Scoreboard</span>
+            <span>💰</span>
+          </div>
+          <div id="scoreboard-players" class="space-y-1 text-[11px]"></div>
+        </div>
+      </div>
+
+      <!-- Non-blocking Leg Complete / Race Over floating card (top-right corner) -->
+      <div id="outcome-banner" class="hidden absolute top-2 right-0 w-72 sm:w-80 desert-panel rounded-2xl p-3.5 pointer-events-auto animate-slide-up border border-amber-400/50">
+        <div class="flex items-start justify-between gap-2 mb-1.5">
+          <div class="flex items-center gap-2">
+            <span id="outcome-icon" class="text-xl">🏜️</span>
+            <div>
+              <div id="outcome-title" class="font-display text-sm font-bold text-amber-300">Leg Complete</div>
+              <div id="outcome-subtitle" class="text-[10px] text-amber-200/70"></div>
+            </div>
+          </div>
+          <button id="outcome-close" type="button" class="px-1.5 py-0.5 rounded-md bg-stone-800 hover:bg-stone-700 text-[10px] text-amber-200">✕</button>
+        </div>
+        <div id="outcome-lines" class="text-[11px] text-amber-100/90 space-y-1 max-h-48 overflow-y-auto pr-1"></div>
+        <button id="outcome-action-btn" type="button" class="hidden mt-2.5 game-btn w-full py-2 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+          Open Table for New Round
+        </button>
+      </div>
+
+      <!-- Collapsible Right Side Drawer: Standings + Chronicle (off by default on mobile) -->
+      <div id="side-drawer" class="hidden absolute top-2 right-0 w-60 max-h-[62vh] desert-panel rounded-2xl p-3 pointer-events-auto flex-col gap-2.5 overflow-hidden">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] uppercase tracking-wider text-amber-300 font-bold">Race Standings</span>
+          <button id="close-side-drawer" type="button" class="text-[10px] px-1.5 py-0.5 rounded bg-stone-800 text-amber-200">✕</button>
+        </div>
+        <div id="hud-standings" class="space-y-1 text-xs"></div>
+        <div class="text-[10px] uppercase tracking-wider text-amber-300 font-bold pt-1 border-t border-amber-500/20">Chronicle</div>
+        <div id="hud-log" class="flex-1 overflow-y-auto space-y-1 text-[11px] text-amber-100/85 pr-1 max-h-48"></div>
+      </div>
+
+      <!-- Slide-over Rules Drawer (right edge, leaves 3D board visible) -->
+      <div id="rules-drawer" class="hidden absolute top-2 right-0 w-72 sm:w-80 max-h-[68vh] desert-panel rounded-2xl pointer-events-auto flex-col overflow-hidden animate-slide-up">
+        <div class="flex items-center justify-between px-3.5 py-2.5 border-b border-amber-500/20">
+          <span class="font-display text-sm font-bold text-amber-300">📖 Camel Up v2 Rules</span>
+          <button id="close-rules-btn" type="button" class="px-2 py-0.5 rounded-lg bg-stone-800 text-xs text-amber-200">✕</button>
+        </div>
+        <div class="p-3.5 overflow-y-auto text-[11px] text-amber-100/85 space-y-2 leading-relaxed">
+          <p><strong class="text-amber-300">3D Board Actions:</strong> Click the <strong>Pyramid</strong> to shake, click any <strong>coloured card stack</strong> for a leg bet, or pick <strong>Oasis / Mirage</strong> and click a glowing space directly on the track!</p>
+          <p><strong class="text-amber-300">Pyramid Tickets:</strong> 5 golden tickets sit beside the pyramid. Each shake takes 1 ticket (worth +1💰 at leg scoring). The leg ends when the 5th ticket is taken.</p>
+          <p><strong class="text-amber-300">Oasis (+1) &amp; Mirage / Boo (−1):</strong> Oasis pushes landing camels +1 space <em>on top</em>. Mirage pushes them −1 space <em>underneath</em> any camels there! Owner gets +1💰.</p>
+          <p><strong class="text-amber-300">Crazy Camels &amp; Grey Die:</strong> Black &amp; White run backwards. If one carries racing camels, that one moves; if stacked together, the top one moves. Passing space 1 backwards ends the race!</p>
+          <p><strong class="text-amber-300">Finish Cards:</strong> 5 cards per race — you may bet multiple cards on the same camel for Race Winner or Race Loser (8, 5, 3, 2, 1💰; wrong −1💰). Tied final coins share victory!</p>
+          <p><strong class="text-amber-300">Presence &amp; Timer:</strong> 5s heartbeats show status on each 3D character. Disconnected players become bots automatically; stalled turns auto-play a random move.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM ACTION DOCK + INLINE NON-OBSCURING ACTION TRAY -->
+    <div class="flex flex-col items-center gap-1.5 pointer-events-auto">
+      <!-- Turn Banner Pill -->
+      <div id="turn-banner" class="px-3.5 py-1 rounded-full desert-panel text-xs font-semibold text-amber-200 flex items-center gap-2">
+        <span id="turn-indicator-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="turn-banner-text">Waiting…</span>
+        <span id="turn-timer" class="font-mono text-[11px] text-amber-300"></span>
+      </div>
+
+      <!-- Inline Single-Row Action Tray (replaces ALL center action dialog boxes!) -->
+      <div id="inline-action-tray" class="hidden desert-panel rounded-2xl px-3 py-2 w-full max-w-3xl animate-slide-up border border-amber-400/45">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <span id="inline-tray-title" class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Action</span>
+          <button id="inline-tray-close" type="button" class="px-2 py-0.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-[11px] text-amber-200">✕ Cancel</button>
+        </div>
+        <div id="inline-tray-body" class="flex flex-wrap items-center gap-1.5"></div>
+      </div>
+
+      <!-- 4 Main Action Buttons -->
+      <div class="desert-panel rounded-2xl p-1.5 sm:p-2 flex flex-wrap items-center justify-center gap-1.5 w-full max-w-3xl">
+        <button id="act-roll" type="button" class="game-btn flex-1 min-w-[120px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500 flex items-center justify-center gap-1.5">
+          <span>🎲</span> Shake <span class="text-[10px] bg-black/20 px-1.5 py-0.5 rounded">+1🎟</span>
+        </button>
+        <button id="act-leg-bet" type="button" class="game-btn flex-1 min-w-[105px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-sky-500 to-blue-700 flex items-center justify-center gap-1.5">
+          <span>🎟️</span> Leg Bet
+        </button>
+        <button id="act-desert-tile" type="button" class="game-btn flex-1 min-w-[115px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-emerald-500 to-teal-700 flex items-center justify-center gap-1.5">
+          <span>🌴</span> Oasis / Mirage
+        </button>
+        <button id="act-race-bet" type="button" class="game-btn flex-1 min-w-[110px] px-3 py-2 rounded-xl font-bold text-xs sm:text-sm text-white bg-gradient-to-b from-purple-500 to-indigo-700 flex items-center justify-center gap-1.5">
+          <span>🏆</span> Finish Bet
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 3. NON-OBSCURING 3D ADMIN HISTORY SCRUBBER ===================== -->
+  <!-- pointer-events-none across the center so the 3D board & characters remain 100% visible & orbitable! -->
+  <div id="replay-hud" class="fixed inset-0 z-[65] pointer-events-none hidden flex-col justify-between p-2.5 sm:p-3.5">
+    <div class="flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
+      <div class="desert-panel rounded-2xl px-3.5 py-2 flex items-center gap-2.5">
+        <span class="text-lg">🎞️</span>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="font-display font-bold text-xs sm:text-sm text-sky-300">3D HISTORY SCRUBBER</span>
+            <span id="replay-game-id" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 font-mono text-[10px]">—</span>
+          </div>
+          <div id="replay-meta" class="text-[11px] text-amber-200/75">Leg 1 · Seq 0 / 0</div>
+        </div>
+      </div>
+
+      <div class="desert-panel rounded-2xl px-2 py-1.5 flex items-center gap-1.5">
+        <button id="replay-cam-reset" type="button" title="Reset Camera" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🎥</button>
+        <button id="replay-toggle-info" type="button" class="px-2.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold">📋 Event</button>
+        <button id="close-replay-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 text-xs font-bold border border-amber-400/40">
+          ← Exit History
+        </button>
+      </div>
+    </div>
+
+    <!-- Compact corner event inspector (does not block the center board) -->
+    <div class="relative flex-1 pointer-events-none">
+      <div id="replay-info-card" class="absolute top-2 right-0 w-72 max-h-60 desert-panel rounded-2xl p-3 pointer-events-auto overflow-y-auto">
+        <div class="flex items-center justify-between mb-1.5">
+          <span id="replay-event-type" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 font-mono text-[10px]">TABLE_OPENED</span>
+          <span id="replay-checkpoints-badge" class="text-[10px] text-amber-200/60"></span>
+        </div>
+        <div id="replay-standings" class="text-[11px] text-amber-100/90 space-y-1 mb-2"></div>
+        <pre id="replay-event-payload" class="text-[10px] font-mono bg-black/45 p-2 rounded-xl text-emerald-300/90 overflow-x-auto border border-amber-500/15 whitespace-pre-wrap"></pre>
+      </div>
+    </div>
+
+    <!-- Slim Bottom Timeline Scrubber -->
+    <div class="flex justify-center pointer-events-auto">
+      <div class="desert-panel rounded-2xl p-2.5 sm:p-3 w-full max-w-3xl space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span id="replay-bar-summary" class="text-amber-100 font-medium truncate pr-3">Event 0</span>
+          <span id="replay-counter" class="font-mono text-sky-300 whitespace-nowrap">0 / 0</span>
+        </div>
+        <input id="replay-slider" type="range" min="0" max="0" value="0" class="w-full accent-sky-400 cursor-pointer h-2 bg-stone-800 rounded-lg" />
+        <div class="flex items-center justify-center gap-1.5">
+          <button id="replay-first-btn" type="button" class="px-3 py-1 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">⏮ Start</button>
+          <button id="replay-prev-btn" type="button" class="px-3 py-1 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">◀ Prev</button>
+          <button id="replay-play-btn" type="button" class="game-btn px-4 py-1 rounded-xl text-xs font-bold text-stone-950 bg-gradient-to-b from-sky-300 to-sky-500">▶ Play</button>
+          <button id="replay-next-btn" type="button" class="px-3 py-1 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">Next ▶</button>
+          <button id="replay-last-btn" type="button" class="px-3 py-1 rounded-xl bg-stone-800 hover:bg-stone-700 text-xs font-bold text-amber-200 border border-amber-500/20">End ⏭</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- ===================== 2. ADMIN CONSOLE ===================== -->
-  <div id="admin-modal" class="fixed inset-0 z-[70] hidden items-center justify-center p-3 sm:p-5 bg-black/75 backdrop-blur-md">
-    <div class="desert-panel rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up">
-      <div class="flex items-center justify-between px-5 py-4 border-b border-amber-500/25 bg-black/30">
-        <div class="flex items-center gap-3">
+  <!-- ===================== 4. HOST ADMIN CONSOLE (on-demand only) ===================== -->
+  <div id="admin-modal" class="fixed inset-0 z-[70] hidden items-center justify-center p-3 sm:p-5 bg-black/65 backdrop-blur-sm">
+    <div class="desert-panel rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-slide-up">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-amber-500/25 bg-black/30">
+        <div class="flex items-center gap-2.5">
           <span class="text-2xl">🛡️</span>
           <div>
-            <h2 class="font-display text-lg sm:text-xl font-bold text-amber-200">Host admin</h2>
-            <p class="text-xs text-amber-200/60">Create the game here, then add players and robots</p>
+            <h2 class="font-display text-lg font-bold text-amber-200">Host Admin Console</h2>
+            <p class="text-[11px] text-amber-200/65">Create concurrent games, manage tokens &amp; lifetimes, scrub 3D history</p>
           </div>
         </div>
         <button id="close-admin-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">✕ Close</button>
@@ -165,13 +377,13 @@
 
       <!-- FIRST RUN: set the password once -->
       <div id="admin-setup-view" class="hidden p-8 flex-col items-center justify-center text-center">
-        <div class="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-3xl mb-4">🔐</div>
-        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Set the admin password</h3>
-        <p class="text-xs text-amber-200/65 mb-5 max-w-md">This is the only thing to set up. It is stored on the server as a salted <strong>scrypt</strong> hash — never in this page, never in the event logs. Long passphrases are welcome (8–200 characters).</p>
+        <div class="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-2xl mb-3">🔐</div>
+        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Set Admin Password</h3>
+        <p class="text-xs text-amber-200/70 mb-4 max-w-md">Set once. Stored as a salted <strong>scrypt</strong> hash (8–200 chars). Recorded in the protected important-events stream.</p>
         <div class="w-full max-w-sm space-y-2">
-          <input id="admin-setup-password" type="password" autocomplete="new-password" placeholder="New admin password"
+          <input id="admin-setup-password" type="password" autocomplete="new-password" placeholder="New admin password (8–200 chars)"
             class="w-full px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-amber-100 focus:outline-none focus:border-amber-400" />
-          <input id="admin-setup-confirm" type="password" autocomplete="new-password" placeholder="Repeat it"
+          <input id="admin-setup-confirm" type="password" autocomplete="new-password" placeholder="Repeat password"
             class="w-full px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-amber-100 focus:outline-none focus:border-amber-400" />
           <button id="admin-setup-btn" type="button" class="game-btn w-full py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">Save password</button>
         </div>
@@ -180,9 +392,9 @@
 
       <!-- LOGIN -->
       <div id="admin-pin-view" class="hidden p-8 flex-col items-center justify-center text-center">
-        <div class="w-16 h-16 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-3xl mb-4">🔑</div>
-        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Admin login</h3>
-        <p class="text-xs text-amber-200/65 mb-5 max-w-sm">Enter the admin password you set. It is verified on the server against its scrypt hash.</p>
+        <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-2xl mb-3">🔑</div>
+        <h3 class="font-display text-xl font-bold text-amber-100 mb-1">Admin Login</h3>
+        <p class="text-xs text-amber-200/70 mb-4 max-w-sm">Verified server-side against your salted scrypt hash.</p>
         <div class="flex gap-2 w-full max-w-sm">
           <input id="admin-password-input" type="password" autocomplete="current-password" placeholder="Admin password"
             class="flex-1 px-4 py-2.5 rounded-xl bg-stone-950 border border-amber-500/35 text-amber-100 focus:outline-none focus:border-amber-400" />
@@ -192,100 +404,109 @@
       </div>
 
       <!-- DASHBOARD -->
-      <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
-        <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
-          <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🐪</span> Game</h3>
-
-          <div id="admin-game-none">
-            <p class="text-xs text-amber-200/70 mb-3">Pick the table size. You take the first character; the rest are chosen by whoever opens the link.</p>
-            <input id="admin-host-name" type="text" value="Host" maxlength="16" placeholder="Your name"
-              class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400 mb-2" />
-            <div class="grid grid-cols-2 gap-2 mb-3">
-              <div class="bg-black/30 rounded-xl p-2.5 border border-amber-500/20">
-                <div class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1">Players</div>
-                <div class="flex items-center justify-between gap-2">
-                  <button id="seats-minus" type="button" class="w-8 h-8 rounded-lg bg-stone-800 text-amber-200 text-lg leading-none">−</button>
-                  <span id="seats-value" class="font-mono text-lg font-bold text-amber-200">4</span>
-                  <button id="seats-plus" type="button" class="w-8 h-8 rounded-lg bg-amber-500/25 text-amber-100 text-lg leading-none">+</button>
-                </div>
-              </div>
-              <div class="bg-black/30 rounded-xl p-2.5 border border-amber-500/20">
-                <div class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1">Robots</div>
-                <div class="flex items-center justify-between gap-2">
-                  <button id="robots-minus" type="button" class="w-8 h-8 rounded-lg bg-stone-800 text-amber-200 text-lg leading-none">−</button>
-                  <span id="robots-value" class="font-mono text-lg font-bold text-amber-200">1</span>
-                  <button id="robots-plus" type="button" class="w-8 h-8 rounded-lg bg-amber-500/25 text-amber-100 text-lg leading-none">+</button>
-                </div>
-              </div>
+      <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+        <!-- Create New Game Table -->
+        <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/25">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🐪</span> Create New Game Table</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-3">
+            <div>
+              <label class="block text-[10px] uppercase tracking-wider text-amber-200/70 mb-1">Game Label</label>
+              <input id="admin-game-label" type="text" placeholder="e.g. Friday Night Table" maxlength="32"
+                class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
             </div>
-            <button id="admin-create-game" type="button" class="game-btn w-full py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">Create game</button>
+            <div>
+              <label class="block text-[10px] uppercase tracking-wider text-amber-200/70 mb-1">Your Name (👑 Host — leave blank for friends-only link)</label>
+              <input id="admin-host-name" type="text" value="" maxlength="16" placeholder="Choose your name (e.g. Adam)"
+                class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
+            </div>
           </div>
 
-          <div id="admin-game-exists" class="hidden">
-            <p id="admin-game-summary" class="text-xs text-amber-100/85 mb-3"></p>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <button id="admin-open-lobby" type="button" class="py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Manage seats</button>
-              <button id="admin-start-game" type="button" class="py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-xs font-semibold border border-emerald-400/30">Start race</button>
-              <button id="admin-reset-game" type="button" class="hidden py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 text-xs font-semibold border border-sky-400/30">New round</button>
-              <button id="admin-delete-game" type="button" class="py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-semibold border border-rose-400/30">Delete game</button>
-              <button id="open-replay-btn" type="button" class="py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 text-xs font-semibold border border-sky-400/30">🎞️ History</button>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+            <div class="bg-black/30 rounded-xl p-2 border border-amber-500/20">
+              <div class="text-[10px] uppercase tracking-wider text-amber-300/75 mb-1">Players (2–5)</div>
+              <div class="flex items-center justify-between">
+                <button id="seats-minus" type="button" class="w-7 h-7 rounded-lg bg-stone-800 text-amber-200 text-base leading-none">−</button>
+                <span id="seats-value" class="font-mono text-base font-bold text-amber-200">4</span>
+                <button id="seats-plus" type="button" class="w-7 h-7 rounded-lg bg-amber-500/25 text-amber-100 text-base leading-none">+</button>
+              </div>
             </div>
+            <div class="bg-black/30 rounded-xl p-2 border border-amber-500/20">
+              <div class="text-[10px] uppercase tracking-wider text-amber-300/75 mb-1">Robots</div>
+              <div class="flex items-center justify-between">
+                <button id="robots-minus" type="button" class="w-7 h-7 rounded-lg bg-stone-800 text-amber-200 text-base leading-none">−</button>
+                <span id="robots-value" class="font-mono text-base font-bold text-amber-200">1</span>
+                <button id="robots-plus" type="button" class="w-7 h-7 rounded-lg bg-amber-500/25 text-amber-100 text-base leading-none">+</button>
+              </div>
+            </div>
+            <div class="bg-black/30 rounded-xl p-2 border border-amber-500/20">
+              <label for="admin-token-ttl" class="block text-[10px] uppercase tracking-wider text-amber-300/75 mb-1">Token Lifetime</label>
+              <select id="admin-token-ttl" class="w-full px-2 py-1 rounded-lg bg-stone-950 border border-amber-500/30 text-xs text-amber-100">
+                <option value="2">2 Hours</option>
+                <option value="6">6 Hours</option>
+                <option value="24" selected>24 Hours</option>
+                <option value="168">7 Days</option>
+                <option value="0">Never Expires</option>
+              </select>
+            </div>
+            <div class="bg-black/30 rounded-xl p-2 border border-amber-500/20">
+              <label for="admin-turn-timer" class="block text-[10px] uppercase tracking-wider text-amber-300/75 mb-1">Turn Timer</label>
+              <select id="admin-turn-timer" class="w-full px-2 py-1 rounded-lg bg-stone-950 border border-amber-500/30 text-xs text-amber-100">
+                <option value="0">Off</option>
+                <option value="15">15 s</option>
+                <option value="30" selected>30 s</option>
+                <option value="45">45 s</option>
+                <option value="60">60 s</option>
+                <option value="120">2 min</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <button id="admin-create-game" type="button" class="game-btn flex-1 py-2.5 px-4 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">
+              + Create &amp; Enter Table
+            </button>
+            <button id="admin-create-link-only" type="button" class="game-btn py-2.5 px-4 rounded-xl font-bold text-xs text-amber-100 bg-gradient-to-b from-amber-600 to-amber-800 border border-amber-400/30">
+              🔗 Create Link for Friends
+            </button>
           </div>
         </div>
 
+        <!-- Active & Past Games Registry (multi-game support!) -->
         <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How it works</h4>
-          <ul class="text-[11px] text-amber-200/70 space-y-1 list-disc list-inside">
-            <li>Create the game here, add human seats and robots in the lobby, then start.</li>
-            <li>Create a game, then copy the invitation link from the lobby — it carries the table token.</li>
-            <li>Friends open it, type a name and take one of the open human seats.</li>
-          </ul>
+          <div class="flex items-center justify-between mb-2.5">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-2">
+              <span>📋</span> Game Tables &amp; Invitation Tokens
+              <span id="admin-games-count" class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-200">0</span>
+            </h3>
+            <span class="text-[10px] text-amber-200/60">Each game has its own token link &amp; 3D history</span>
+          </div>
+          <div id="admin-games-list" class="space-y-2"></div>
+          <div id="admin-games-empty" class="hidden text-center py-4 text-xs text-amber-200/55">
+            No games created yet. Create one above to get a shareable token link.
+          </div>
         </div>
 
-        <div class="bg-black/35 rounded-2xl p-4 border border-amber-500/20">
-          <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">Admin password</h4>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input id="admin-current-password" type="password" autocomplete="current-password" placeholder="Current password" class="px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
-            <input id="admin-new-password" type="password" autocomplete="new-password" placeholder="New password" class="px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
-            <button id="admin-change-password-btn" type="button" class="py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Change password</button>
+        <!-- Protected Important Events + Password Change -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="bg-black/35 rounded-2xl p-3.5 border border-amber-500/20">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">🔐 Change Admin Password</h4>
+            <div class="space-y-2">
+              <input id="admin-current-password" type="password" autocomplete="current-password" placeholder="Current password" class="w-full px-3 py-1.5 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
+              <div class="flex gap-2">
+                <input id="admin-new-password" type="password" autocomplete="new-password" placeholder="New password (8–200 chars)" class="flex-1 px-3 py-1.5 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
+                <button id="admin-change-password-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Save</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="bg-black/35 rounded-2xl p-3.5 border border-amber-500/20">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">🛡️ Protected Important Events</h4>
+            <div id="admin-important-list" class="text-[10px] font-mono text-amber-200/75 space-y-1 max-h-28 overflow-y-auto"></div>
           </div>
         </div>
       </div>
     </div>
   </div>
-
-  <!-- history scrubber -->
-  <div id="replay-modal" class="fixed inset-0 z-[75] hidden flex-col bg-black/85 backdrop-blur-sm">
-    <div class="flex items-center justify-between px-4 py-3 border-b border-amber-500/25">
-      <div class="flex items-center gap-3">
-        <span class="text-2xl">🎞️</span>
-        <div>
-          <div class="font-display font-bold text-amber-200">History</div>
-          <div id="replay-meta" class="text-[11px] text-amber-200/60">move 0 / 0</div>
-        </div>
-      </div>
-      <button id="close-replay-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">✕ Close</button>
-    </div>
-    <div class="flex-1 overflow-y-auto p-4 space-y-3">
-      <div id="replay-standings" class="text-xs text-amber-100/90 space-y-1"></div>
-      <pre id="replay-event-payload" class="text-[11px] font-mono bg-black/50 p-3 rounded-xl text-emerald-300/90 overflow-x-auto border border-amber-500/15 whitespace-pre-wrap"></pre>
-    </div>
-    <div class="p-4 border-t border-amber-500/25 space-y-2">
-      <div class="flex items-center justify-between text-xs text-amber-200/80">
-        <span id="replay-event-type" class="font-mono text-sky-300">GAME_STARTED</span>
-        <span id="replay-counter" class="font-mono">0 / 0</span>
-      </div>
-      <input id="replay-slider" type="range" min="0" max="0" value="0" class="w-full accent-amber-400 cursor-pointer" />
-      <div class="flex justify-center gap-2">
-        <button id="replay-first-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 text-xs text-amber-200">⏮ Start</button>
-        <button id="replay-prev-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 text-xs text-amber-200">◀ Prev</button>
-        <button id="replay-next-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 text-xs text-amber-200">Next ▶</button>
-        <button id="replay-last-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 text-xs text-amber-200">End ⏭</button>
-      </div>
-    </div>
-  </div>
-
-<!--__HUD_AND_MODALS__-->
 
   <script>
 /*__APP__*/

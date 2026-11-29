@@ -153,8 +153,32 @@ function startState() {
   const boo = rules.apply(booState, booEv);
   assert.deepStrictEqual(boo.stacks[3], ['blue', 'green'], 'boo lands the unit UNDER the camel already there');
 
-  assert.deepStrictEqual(boo.lastMove.path, [2, 4, 3], 'the animation path records the mirage round trip');
-  console.log('ok — boo places the unit underneath the stack, path remembers the detour');
+  assert.deepStrictEqual(boo.lastMove.path, [2, 3, 4, 3], 'space-by-space path includes every hop + mirage pullback');
+  assert.strictEqual(boo.lastMove.landUnder, true, 'boo sets landUnder=true');
+
+  /* 1-step mirage returning to the exact same space must still record [2, 3, 2] */
+  const m1 = JSON.parse(JSON.stringify(s));
+  m1.currentPlayerIdx = 0;
+  m1.desertTiles = { 3: { playerId: 'p2', type: 'mirage' } };
+  m1.stacks = Array.from({ length: 16 }, () => []);
+  m1.stacks[2] = ['green', 'blue'];
+  const m1Res = rules.apply(m1, {
+    type: 'PYRAMID_SHAKEN',
+    payload: { playerId: 'p1', dieType: 'blue', camelId: 'blue', steps: 1, isCrazy: false, dieColorHex: 0x2563eb }
+  });
+  assert.deepStrictEqual(m1Res.lastMove.path, [2, 3, 2], '1-step mirage records back-and-forth path');
+  assert.deepStrictEqual(m1Res.stacks[2], ['blue', 'green'], 'blue went forward to mirage and returned UNDER green');
+  console.log('ok — boo places the unit underneath the stack, 1-step mirage path [2,3,2]');
+
+  /* multiple finish cards on the same camel allowed */
+  let fc = JSON.parse(JSON.stringify(s));
+  fc.currentPlayerIdx = 0;
+  assert.strictEqual(rules.validateAction(fc, { type: 'RACE_BET', camelId: 'blue', betType: 'winner' }, 'p1').ok, true);
+  fc = rules.apply(fc, { type: 'RACE_BET_PLACED', payload: { playerId: 'p1', camelId: 'blue', betType: 'winner' } });
+  fc.currentPlayerIdx = 0;
+  assert.strictEqual(rules.validateAction(fc, { type: 'RACE_BET', camelId: 'blue', betType: 'winner' }, 'p1').ok, true, 'must allow betting same camel multiple times');
+  assert.strictEqual(fc.players[0].raceCardsLeft, 4);
+  console.log('ok — multiple finish cards on same camel allowed');
 
   /* a crazy camel off the start ends the race with the leading racer as winner */
   const crazyEnd = JSON.parse(JSON.stringify(s));
@@ -232,6 +256,42 @@ function startState() {
     prev = rec.hash;
   }
   console.log('ok — store: snapshot rehydration, tail apply, hash chain');
+
+  /* ---------------- 4. checkpoints, pruning resilience, important events ---------------- */
+  const t2 = store3.createTable({ label: 'Group B', shareToken: 'CML-TEST-9999', tokenExpiresAt: Date.now() + 3600000 });
+  assert.strictEqual(store3.resolveToken('CML-TEST-9999').tableId, t2, 'token index resolves new table');
+  for (let i = 0; i < 65; i++) {
+    store3.append(t2, { type: 'TURN_TIMER_SET', payload: { seconds: 30 + (i % 5) }, actor: 'admin' });
+  }
+  const cks = store3.listCheckpoints(t2);
+  assert(cks.some((c) => c.seq === 50), 'checkpoint at seq 50 must exist');
+
+  // Prune old events 1..40, delete state.json -> must still load and replay cleanly from checkpoint 50!
+  const evDir2 = store3.eventsDir(t2);
+  for (const name of fs.readdirSync(evDir2).sort().slice(0, 40)) {
+    fs.unlinkSync(path.join(evDir2, name));
+  }
+  fs.unlinkSync(path.join(store3.tableDir(t2), 'state.json'));
+  const store4 = new Store(dir);
+  store4.init();
+  const loadedAfterPrune = store4.load(t2);
+  assert.strictEqual(loadedAfterPrune.seq, 66, 'checkpoint + remaining tail recovers exact latest seq');
+  const rep = store4.replayTo(t2, 60);
+  assert.strictEqual(rep.seq, 60, 'fast checkpoint replay reaches seq 60 after pruning 1..40');
+
+  // Important events are protected and only redundant password events can be retired
+  store4.audit('ADMIN_PASSWORD_SET', { fingerprint: 'aaa' });
+  store4.audit('GAME_CREATED', { tableId: t2 });
+  store4.audit('ADMIN_PASSWORD_CHANGED', { fingerprint: 'bbb' });
+  store4.removeTable(t2);
+  const impBefore = store4.readImportantEvents();
+  assert.strictEqual(impBefore.length, 3, 'removing a table never removes important events');
+  const pruned = store4.pruneRedundantImportant();
+  assert.strictEqual(pruned, 1, 'old superseded password event pruned');
+  const impAfter = store4.readImportantEvents();
+  assert.strictEqual(impAfter.length, 2, 'latest password event + game_created kept');
+  assert(impAfter.some((e) => e.type === 'ADMIN_PASSWORD_CHANGED' && e.data.fingerprint === 'bbb'));
+  console.log('ok — multi-table tokens, checkpoints, pruning resilience, protected important events');
 }
 
 console.log('ALL TESTS PASSED');
