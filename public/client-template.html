@@ -111,6 +111,17 @@
             <button id="add-human-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">+ Human player</button>
             <button id="add-robot-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-100 bg-gradient-to-b from-sky-600 to-blue-800">+ Robot</button>
           </div>
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <label for="lobby-timer" class="text-[11px] text-amber-200/70">Turn timer (random move when it runs out)</label>
+            <select id="lobby-timer" class="px-2 py-1.5 rounded-lg bg-stone-950 border border-amber-500/30 text-xs text-amber-100">
+              <option value="0">off</option>
+              <option value="15">15 s</option>
+              <option value="30" selected>30 s</option>
+              <option value="45">45 s</option>
+              <option value="60">60 s</option>
+              <option value="120">2 min</option>
+            </select>
+          </div>
           <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">
             ▶ Start the race
           </button>

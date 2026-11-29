@@ -389,6 +389,11 @@
           const full = st.seats.length >= maxSeats;
           $('add-human-seat').disabled = full;
           $('add-robot-seat').disabled = full;
+          const timerSel = $('lobby-timer');
+          if (timerSel) {
+            const seconds = String(st.turnTimeoutSec == null ? 30 : st.turnTimeoutSec);
+            if ([...timerSel.options].some((o) => o.value === seconds)) timerSel.value = seconds;
+          }
           $('start-game-btn').disabled = st.seats.length < 2;
           $('host-hint').textContent = st.seats.length < 2
             ? 'Add at least two seats (players or robots) to start.'
@@ -478,6 +483,16 @@
         log.innerHTML = (st.logs || []).slice(0, 30)
           .map((m) => `<div class="py-1 border-b border-amber-500/10 last:border-0">${esc(m)}</div>`)
           .join('');
+
+        const timerEl = $('turn-timer');
+        if (timerEl) {
+          if (st.phase === 'playing' && view.turnDeadline) {
+            const left = Math.max(0, Math.ceil((view.turnDeadline - Date.now()) / 1000));
+            timerEl.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+          } else {
+            timerEl.textContent = '';
+          }
+        }
 
         const cur = st.players[st.currentPlayerIdx];
         const banner = $('turn-banner-text');
@@ -878,6 +893,12 @@
           try { render(await api('api/start', { method: 'POST', body: {} })); }
           catch (err) { showToast(err.message, 'error'); }
         });
+        $('lobby-timer').addEventListener('change', async (e) => {
+          try {
+            render(await api('api/lobby/timer', { method: 'POST', body: { seconds: Number(e.target.value) } }));
+          } catch (err) { showToast(err.message, 'error'); await refresh(); }
+        });
+        setInterval(tickCountdown, 500);
         $('add-human-seat').addEventListener('click', () => lobbyAdd('human'));
         $('add-robot-seat').addEventListener('click', () => lobbyAdd('ai'));
         $('copy-invite-btn').addEventListener('click', () => copyText($('lobby-invite-link').value, 'Invite link copied'));
@@ -917,6 +938,15 @@
         $('admin-open-lobby').addEventListener('click', () => { closeAdmin(); showJoin(); });
 
         document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+      }
+
+      function tickCountdown() {
+        const v = State.view;
+        const el = $('turn-timer');
+        if (!el) return;
+        if (!v || v.phase !== 'playing' || !v.turnDeadline) { el.textContent = ''; return; }
+        const left = Math.max(0, Math.ceil((v.turnDeadline - Date.now()) / 1000));
+        el.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
       }
 
       function animate(ts) {

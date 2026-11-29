@@ -36,8 +36,11 @@ deploy/             run.sh (start/stop/status), nginx prefix installer
   is refused from then on (its cookie is deliberately kept so it cannot rotate to a new sid).
 - **Realtime.** Long polling: `GET /api/poll?since=<seq>` is held until the table's seq moves
   (or 25 s). The client runs one poll at a time; no sockets, no subscription state.
-- **Bots.** After a robot's turn begins, the next request older than ~0.9 s performs exactly
-  one bot action — no timers, so a restart loses nothing.
+- **Bots and the turn timer.** After a robot's turn begins, the next request older than
+  ~0.9 s performs one bot action. The same clock watches human seats: if a turn sits longer
+  than the table's `turnTimeoutSec` (default 30, 0 = off, set in the lobby), the server logs
+  `TURN_TIMED_OUT` and plays a **uniformly random legal action** for that player. The client
+  shows a countdown in the turn banner from the server's `turnDeadline`.
 - **Admin.** First visit sets the password once (8–200 chars, stored as
   `scrypt$N$r$p$salt$hash`). The admin cookie carries a fingerprint of that file, so changing
   or deleting the password signs out every admin session. Admin can create/delete a game,

@@ -9,6 +9,7 @@
  *   GET  /api/poll?since=N       long poll: returns when the log moves (or after 25 s)
  *   POST /api/lobby/seat         host: {kind:'human'|'ai'} (add a seat)
  *   POST /api/lobby/remove       host: {seat} (empty seats and robots)
+ *   POST /api/lobby/timer        host: {seconds} (0 = off, default 30)
  *   POST /api/start              host: deal a round
  *   POST /api/action             {type:'SHAKE'|'LEG_BET'|'DESERT_TILE'|'RACE_BET', ...}
  *   POST /api/reset              host: reopen the table after a finished race
@@ -207,6 +208,9 @@ function viewFor(tableId, sid) {
     tableId,
     seq: d.seq,
     phase: state.phase,
+    turnDeadline: (state.phase === 'playing' && state.turnTimeoutSec)
+      ? (d.lastTs || Date.now()) + state.turnTimeoutSec * 1000
+      : null,
     state,
     you: {
       sid: sid || null,
@@ -337,6 +341,29 @@ function postProcess(tableId) {
  * enough. Called on state reads and on the SSE heartbeat, so any request can
  * move the game forward — nothing has to stay resident in this process. */
 const BOT_DELAY_MS = 900;
+
+/* Turn timer: if the current seat is human and the last event is older than the
+ * table's timeout, log the timeout and play a random legal action for them. */
+function advanceClock(tableId) {
+  const d = store.load(tableId);
+  if (!d) return false;
+  const st = d.state;
+  if (st.phase !== 'playing' || st.gameOver) return false;
+  const timeout = Number(st.turnTimeoutSec || 0);
+  if (!timeout) return false;
+  const cur = currentPlayer(st);
+  if (!cur || cur.isAI) return false;          // bots have their own faster clock
+  if (Date.now() - (d.lastTs || 0) < timeout * 1000) return false;
+
+  append(tableId, { type: 'TURN_TIMED_OUT', payload: { playerId: cur.id } }, 'clock');
+  const fresh = store.load(tableId);
+  const action = rules.randomAction(fresh.state, Math.random) || { type: 'SHAKE' };
+  const ev = rules.actionToEvent(fresh.state, action, cur.id, Math.random);
+  if (!ev) return false;
+  append(tableId, ev, 'clock');
+  postProcess(tableId);
+  return true;
+}
 
 function advanceBots(tableId) {
   const d = store.load(tableId);
@@ -539,6 +566,20 @@ async function route(req, res, pathname, query) {
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
+  if (pathname === '/api/lobby/timer' && method === 'POST') {
+    const sess = playerSession(req);
+    if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    const d = store.load(sess.tableId);
+    if (!d) return sendJson(res, 404, { error: 'Table not found.' });
+    if (!isHost(d.state, sess.sid) && !adminSession(req)) {
+      return sendJson(res, 403, { error: 'Only the host can change the timer.' });
+    }
+    if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'Set the timer before the race starts.' });
+    const body = await readBody(req);
+    append(sess.tableId, { type: 'TURN_TIMER_SET', payload: { seconds: Number(body.seconds) } }, sess.sid);
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
+  }
+
   if (pathname === '/api/lobby/revoke' && method === 'POST') {
     const sess = playerSession(req);
     const admin = adminSession(req);
@@ -566,6 +607,7 @@ async function route(req, res, pathname, query) {
       // Keep the cookie: the revoked sid must stay locked out, not rotate to a new one.
       return sendJson(res, 401, { error: 'Your seat was revoked by the host.' });
     }
+    advanceClock(sess.tableId);
     advanceBots(sess.tableId);
     const view = viewFor(sess.tableId, sess.sid);
     if (!view) return sendJson(res, 404, { error: 'Table not found.' });
@@ -583,6 +625,7 @@ async function route(req, res, pathname, query) {
     const deadline = Date.now() + POLL_HOLD_MS;
     let view = null;
     for (;;) {
+      advanceClock(sess.tableId);
       advanceBots(sess.tableId);
       const d = store.load(sess.tableId);
       if (!d) return sendJson(res, 404, { error: 'Table not found.' });

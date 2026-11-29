@@ -55,6 +55,7 @@ function createState() {
     legResults: [],
     lastOutcomeLines: [],
     revokedSids: [],
+    turnTimeoutSec: 30,
     logs: []
   };
 }
@@ -153,6 +154,20 @@ function apply(prevState, event) {
         state.hostPid = sid;
       }
       log(state, `${p.name} took seat ${p.seat + 1}.`);
+      break;
+    }
+
+    case 'TURN_TIMER_SET': {
+      state.turnTimeoutSec = Math.max(0, Math.min(600, Number(p.seconds) || 0));
+      log(state, state.turnTimeoutSec
+        ? `Turn timer set to ${state.turnTimeoutSec}s.`
+        : 'Turn timer turned off.');
+      break;
+    }
+
+    case 'TURN_TIMED_OUT': {
+      const player = state.players.find((pl) => pl.id === p.playerId);
+      log(state, `⏱ ${player ? player.name : 'Player'} ran out of time — a random move was played.`);
       break;
     }
 
@@ -609,6 +624,25 @@ function actionToEvent(state, action, pid, rng) {
   return null;
 }
 
+/* Uniformly random legal action — used when a human's turn times out. */
+function randomAction(state, rng = Math.random) {
+  const me = currentPlayer(state);
+  if (!me) return null;
+  const pick = (arr) => arr[Math.floor(rng() * arr.length)];
+  const options = [{ type: 'SHAKE' }];
+  RACING_IDS.forEach((id) => {
+    if (state.legTiles[id] && state.legTiles[id].length) options.push({ type: 'LEG_BET', camelId: id });
+  });
+  const spaces = validDesertSpaces(state, me.id);
+  if (spaces.length) {
+    options.push({ type: 'DESERT_TILE', spaceIdx: pick(spaces), tileType: rng() < 0.5 ? 'oasis' : 'mirage' });
+  }
+  if (me.availableRaceCards && me.availableRaceCards.length) {
+    options.push({ type: 'RACE_BET', camelId: pick(me.availableRaceCards), betType: rng() < 0.5 ? 'winner' : 'loser' });
+  }
+  return pick(options);
+}
+
 /* Simple heuristic bot. */
 function aiAction(state, rng) {
   const pick = (n) => Math.floor(rng() * n);
@@ -640,5 +674,5 @@ function aiAction(state, rng) {
 module.exports = {
   RACING_IDS, CRAZY_IDS, CAMELS, DIE_COLOR_HEX, AI_NAMES, SEAT_COUNT_MIN, SEAT_COUNT_MAX,
   camel, clone, createState, apply, project, getStandings, findCamel,
-  legScoring, overallScoring, raceScoring, validateAction, actionToEvent, aiAction, validDesertSpaces
+  legScoring, overallScoring, raceScoring, validateAction, actionToEvent, aiAction, randomAction, validDesertSpaces
 };
