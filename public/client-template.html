@@ -11,6 +11,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" crossorigin="anonymous"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" crossorigin="anonymous"></script>
 
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -140,9 +141,9 @@
             <select id="lobby-timer" class="px-2 py-1 rounded-lg bg-stone-950 border border-amber-500/30 text-xs text-amber-100">
               <option value="0">off</option>
               <option value="15">15 s</option>
-              <option value="30" selected>30 s</option>
+              <option value="30">30 s</option>
               <option value="45">45 s</option>
-              <option value="60">60 s</option>
+              <option value="60" selected>60 s</option>
               <option value="120">2 min</option>
             </select>
           </div>
@@ -164,6 +165,7 @@
           <div class="flex gap-1.5">
             <input id="lobby-invite-link" type="text" readonly class="flex-1 px-2.5 py-1.5 rounded-xl bg-stone-950 border border-amber-500/30 text-[11px] font-mono text-amber-200/85" />
             <button id="copy-invite-btn" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Copy</button>
+            <button id="qr-invite-btn" type="button" title="Show large QR code to scan" class="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 text-xs font-semibold border border-emerald-400/30">📱 QR</button>
             <button id="rotate-invite-btn" type="button" title="Generate new token (invalidates old link)" class="px-2.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold border border-amber-500/20">↻</button>
             <button id="revoke-invite-btn" type="button" title="Revoke invitation link" class="px-2.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-xs font-semibold border border-rose-400/30">🚫</button>
           </div>
@@ -196,6 +198,7 @@
 
       <!-- Right: Icon Controls -->
       <div class="desert-panel rounded-2xl px-2 py-1 flex items-center gap-1">
+        <button id="btn-hud-qr" type="button" title="Show Large QR Code" class="px-2 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 text-xs font-semibold">📱 QR</button>
         <button id="btn-cam-reset" type="button" title="Reset Camera" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🎥</button>
         <button id="btn-sound-toggle" type="button" title="Toggle Sound" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">🔊</button>
         <button id="btn-toggle-drawer" type="button" title="Standings & Log" class="p-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs">📜</button>
@@ -453,9 +456,9 @@
               <select id="admin-turn-timer" class="w-full px-2 py-1 rounded-lg bg-stone-950 border border-amber-500/30 text-xs text-amber-100">
                 <option value="0">Off</option>
                 <option value="15">15 s</option>
-                <option value="30" selected>30 s</option>
+                <option value="30">30 s</option>
                 <option value="45">45 s</option>
-                <option value="60">60 s</option>
+                <option value="60" selected>60 s</option>
                 <option value="120">2 min</option>
               </select>
             </div>
@@ -504,6 +507,28 @@
             <div id="admin-important-list" class="text-[10px] font-mono text-amber-200/75 space-y-1 max-h-28 overflow-y-auto"></div>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== 5. LARGE QR CODE POP-UP (SHOW TO PEOPLE AROUND YOU) ===================== -->
+  <div id="qr-modal" class="fixed inset-0 z-[95] hidden items-center justify-center p-4 bg-black/85">
+    <div style="background:#1c130a" class="rounded-3xl w-full max-w-md p-5 sm:p-6 text-center border-2 border-amber-400/60 shadow-2xl">
+      <div class="flex items-center justify-between mb-3">
+        <div class="text-left">
+          <div id="qr-title" class="font-display text-lg font-bold text-amber-200">Scan to Join</div>
+          <div id="qr-token-label" class="font-mono text-xs text-amber-300/90"></div>
+        </div>
+        <button id="close-qr-btn" type="button" class="px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-100 text-xs font-semibold border border-amber-500/25">✕ Close</button>
+      </div>
+      <!-- Pure high-contrast white quiet zone for instant phone scanning across the table -->
+      <div style="background:#ffffff" class="rounded-2xl p-4 sm:p-5 inline-flex items-center justify-center shadow-2xl mx-auto mb-3">
+        <div id="qr-svg-wrap" class="w-[280px] h-[280px] sm:w-[340px] sm:h-[340px] flex items-center justify-center"></div>
+      </div>
+      <div id="qr-url-text" class="text-[11px] font-mono text-amber-200/90 break-all bg-black/60 rounded-xl px-3 py-2 mb-3 border border-amber-500/25"></div>
+      <div class="flex gap-2">
+        <button id="qr-copy-btn" type="button" class="game-btn flex-1 py-2.5 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">📋 Copy Link</button>
+        <button id="qr-done-btn" type="button" class="px-5 py-2.5 rounded-xl font-bold text-sm text-amber-100 bg-stone-800 hover:bg-stone-700 border border-amber-500/25">Done</button>
       </div>
     </div>
   </div>

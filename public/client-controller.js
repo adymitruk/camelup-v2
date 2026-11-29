@@ -142,6 +142,8 @@
         admin: false,
         sceneReady: false,
         addingLocal: false,
+        renamingSeat: null,
+        pendingRenameCommit: null,
         chosenSeat: undefined,
         createSeats: 4,
         createRobots: 1,
@@ -467,7 +469,11 @@
         try {
           const since = State.view ? State.view.seq : 0;
           const view = await api(`api/poll?table=${encodeURIComponent(State.tableId)}&since=${since}`);
-          if (view && view.seq >= since) render(view);
+          if (view && (view.seq > since || view.phase !== (State.view && State.view.phase))) {
+            render(view);
+          } else if (view && view.seq === since && view.phase !== 'lobby') {
+            render(view);
+          }
           setConn('Live', true);
         } catch (err) {
           if (err.status === 401 || err.status === 403) {
@@ -540,7 +546,7 @@
 
         const st = view.state;
         if (st.phase === 'lobby') {
-          if (!State.addingLocal) showLobby(view);
+          if (!State.addingLocal && State.renamingSeat === null) showLobby(view);
           return;
         }
 
@@ -787,6 +793,11 @@
               Scene3D.syncDesertTiles({}, players);
               Scene3D.syncLegBetStacks(State.visualLegTiles);
               Scene3D.syncPlayers(players, p.firstPlayerIdx || 0, 'playing', {}, hostSid);
+            } else if (ev.type === 'PLAYER_RENAMED') {
+              const target = players.find((x) => x.seat === p.seat);
+              if (target && p.name) target.name = p.name;
+              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
+              renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
             } else if (ev.type === 'RACE_SCORED') {
               SoundFX.playFanfare();
               await Scene3D.animatePayouts(p.payouts || [], players);
@@ -931,7 +942,7 @@
           $('add-human-seat').disabled = full;
           $('add-robot-seat').disabled = full;
           const timerSel = $('lobby-timer');
-          const seconds = String(st.turnTimeoutSec == null ? 30 : st.turnTimeoutSec);
+          const seconds = String(st.turnTimeoutSec == null ? 60 : st.turnTimeoutSec);
           if ([...timerSel.options].some((o) => o.value === seconds)) timerSel.value = seconds;
           $('start-game-btn').disabled = st.seats.length < 2;
           $('host-hint').textContent = st.seats.length < 2
@@ -950,40 +961,55 @@
         catch (err) { showToast(err.message, 'error'); }
       }
 
-      function openInlineRename(rowEl, seat, currentName) {
+      function openInlineRename(rowEl, seat, currentName, onDone = null) {
+        State.renamingSeat = seat;
         rowEl.innerHTML = '';
         const inp = document.createElement('input');
         inp.type = 'text';
         inp.value = currentName || '';
         inp.maxLength = 16;
         inp.placeholder = 'Enter your name';
-        inp.className = 'flex-1 px-2.5 py-1 rounded-lg bg-stone-950 border border-amber-400/50 text-xs text-amber-100 focus:outline-none';
+        inp.className = 'flex-1 min-w-0 px-2 py-1 rounded-lg bg-stone-950 border border-amber-400/60 text-xs text-amber-100 focus:outline-none';
         const save = document.createElement('button');
         save.type = 'button';
-        save.className = 'px-2.5 py-1 rounded-lg bg-emerald-500/30 hover:bg-emerald-500/45 text-emerald-200 text-xs font-semibold';
+        save.className = 'px-2 py-1 rounded-lg bg-emerald-500/35 hover:bg-emerald-500/50 text-emerald-100 text-xs font-semibold shrink-0';
         save.textContent = 'Save';
         const cancel = document.createElement('button');
         cancel.type = 'button';
-        cancel.className = 'px-2 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs';
+        cancel.className = 'px-1.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs shrink-0';
         cancel.textContent = '✕';
 
+        let submitted = false;
+        const finish = (view) => {
+          State.renamingSeat = null;
+          State.pendingRenameCommit = null;
+          if (onDone) onDone(view);
+          else if (view) render(view);
+          else if (State.view) render(State.view);
+        };
+
         const submit = async () => {
+          if (submitted) return;
+          submitted = true;
           const next = inp.value.trim();
-          if (!next) return;
+          if (!next || next === currentName) { finish(null); return; }
           localStorage.setItem('camelup_v2_name', next);
           try {
-            render(await api('api/lobby/rename', { method: 'POST', body: { tableId: State.tableId, seat, name: next } }));
+            const view = await api('api/lobby/rename', { method: 'POST', body: { tableId: State.tableId, seat, name: next } });
             showToast(`Renamed to ${next}`, 'success');
+            finish(view);
           } catch (err) {
             showToast(err.message, 'error');
-            if (State.view) showLobby(State.view);
+            finish(null);
           }
         };
+
+        State.pendingRenameCommit = submit;
         save.onclick = submit;
-        cancel.onclick = () => { if (State.view) showLobby(State.view); };
+        cancel.onclick = () => { submitted = true; finish(null); };
         inp.onkeydown = (e) => {
           if (e.key === 'Enter') submit();
-          if (e.key === 'Escape' && State.view) showLobby(State.view);
+          if (e.key === 'Escape') { submitted = true; finish(null); }
         };
         rowEl.append(inp, save, cancel);
         inp.focus();
@@ -1107,9 +1133,10 @@
         }
 
         const sbPlayers = $('scoreboard-players');
-        if (sbPlayers) {
+        if (sbPlayers && State.renamingSeat === null) {
           sbPlayers.innerHTML = '';
           const hostSeatNum = primaryHostSeat(players, hostSid);
+          const mySid = State.view && State.view.you ? State.view.you.sid : null;
           const ranked = (players || [])
             .map((p, idx) => ({ p, idx, seat: p.seat != null ? p.seat : idx }))
             .sort((a, b) => (b.p.coins - a.p.coins) || (a.idx - b.idx));
@@ -1120,6 +1147,7 @@
             const ch = characterOf(seat);
             const isCurr = idx === currentPlayerIdx && phase === 'playing';
             const isHostPl = !p.isAI && seat === hostSeatNum;
+            const isMine = !p.isAI && mySid && p.sid === mySid;
             const connected = p.isAI ? true : (p.connected !== false);
             const row = document.createElement('div');
             row.className = `flex items-center justify-between gap-1 px-2 py-1 rounded-lg border-l-2 ${
@@ -1132,7 +1160,25 @@
                 ${isHostPl ? '<span title="Host" class="text-[10px] shrink-0">👑</span>' : ''}
                 <span class="truncate font-semibold" style="color:${ch.color}">${ch.icon} ${esc(p.name)}</span>
               </div>
-              <span class="font-mono text-[11px] text-amber-200 shrink-0">${p.coins}💰</span>`;
+              <div class="flex items-center gap-1 shrink-0">
+                ${isMine ? '<button type="button" data-rename="1" title="Rename yourself" class="text-[10px] opacity-75 hover:opacity-100">✏️</button>' : ''}
+                <span class="font-mono text-[11px] text-amber-200">${p.coins}💰</span>
+              </div>`;
+            const rBtn = row.querySelector('[data-rename="1"]');
+            if (rBtn) {
+              rBtn.onclick = (e) => {
+                e.stopPropagation();
+                openInlineRename(row, seat, p.name, (view) => {
+                  if (view) {
+                    State.view = view;
+                    snapSceneToState(view.state, view);
+                    renderHud(view.state, view);
+                  } else if (State.view) {
+                    renderHud(State.view.state, State.view);
+                  }
+                });
+              };
+            }
             sbPlayers.appendChild(row);
           });
         }
@@ -1472,6 +1518,47 @@
       }
 
       /* ===================================================================
+         LARGE QR CODE POP-UP (CLIENT-SIDE SVG — ZERO TOKEN LEAKAGE)
+         =================================================================== */
+      let activeQrUrl = '';
+
+      function openQrModal(url, title = 'Scan to Join', token = '') {
+        if (!url) { showToast('No invitation link available yet.', 'error'); return; }
+        activeQrUrl = url;
+        $('qr-title').textContent = title || 'Scan to Join';
+        $('qr-token-label').textContent = token ? `Token: ${token}` : '';
+        $('qr-url-text').textContent = url;
+
+        const wrap = $('qr-svg-wrap');
+        wrap.innerHTML = '';
+        if (typeof window.qrcode === 'function') {
+          const qr = window.qrcode(0, 'M');
+          qr.addData(url);
+          qr.make();
+          const svg = qr.createSvgTag({ cellSize: 8, margin: 0, scalable: true });
+          wrap.innerHTML = svg;
+          const svgEl = wrap.querySelector('svg');
+          if (svgEl) {
+            svgEl.style.width = '100%';
+            svgEl.style.height = '100%';
+            svgEl.style.display = 'block';
+          }
+        } else {
+          wrap.innerHTML = '<div class="text-stone-800 text-xs p-4">QR generator loading — use Copy Link below.</div>';
+        }
+
+        const modal = $('qr-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      function closeQrModal() {
+        const modal = $('qr-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      /* ===================================================================
          ADMIN CONSOLE (MULTI-GAME, TOKENS, TTL, REVOKE, IMPORTANT EVENTS)
          =================================================================== */
       const adminViews = ['admin-setup-view', 'admin-pin-view', 'admin-dashboard-view'];
@@ -1626,6 +1713,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <button data-act="copy" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-[11px] font-semibold">📋 Copy Link</button>
+              <button data-act="qr" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 text-[11px] font-semibold">📱 QR</button>
               <button data-act="open" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 text-[11px] font-semibold">🐪 Open</button>
               <button data-act="history" class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 text-[11px] font-semibold">🎞️ 3D History</button>
               <button data-act="rotate" class="px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-200 text-[11px]">↻ New Token</button>
@@ -1634,6 +1722,7 @@
             </div>`;
 
           card.querySelector('[data-act="copy"]').onclick = () => copyText(url, `${g.label} link`);
+          card.querySelector('[data-act="qr"]').onclick = () => openQrModal(url, g.label, g.shareToken);
           card.querySelector('[data-act="open"]').onclick = () => {
             closeAdmin();
             setUrlToken(g.shareToken);
@@ -1729,10 +1818,28 @@
           } catch (err) { showToast(err.message, 'error'); await refresh(); }
         });
         $('start-game-btn').addEventListener('click', async () => {
-          try { render(await api('api/start', { method: 'POST', body: { tableId: State.tableId } })); }
-          catch (err) { showToast(err.message, 'error'); }
+          try {
+            // If a player left an inline rename box open, save it BEFORE starting the round!
+            if (State.pendingRenameCommit) await State.pendingRenameCommit();
+            render(await api('api/start', { method: 'POST', body: { tableId: State.tableId } }));
+          } catch (err) { showToast(err.message, 'error'); }
         });
         $('copy-invite-btn').addEventListener('click', () => copyText($('lobby-invite-link').value, 'Invitation link'));
+        $('qr-invite-btn').addEventListener('click', () => {
+          const tok = shareToken();
+          const title = (State.view && State.view.label) || 'Scan to Join';
+          openQrModal(buildInviteUrl(tok), title, tok);
+        });
+        $('btn-hud-qr').addEventListener('click', () => {
+          const tok = shareToken();
+          const title = (State.view && State.view.label) || 'Scan to Join';
+          openQrModal(buildInviteUrl(tok), title, tok);
+        });
+        $('close-qr-btn').addEventListener('click', closeQrModal);
+        $('qr-done-btn').addEventListener('click', closeQrModal);
+        $('qr-copy-btn').addEventListener('click', () => copyText(activeQrUrl, 'Invitation link'));
+        $('qr-modal').addEventListener('click', (e) => { if (e.target === $('qr-modal')) closeQrModal(); });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeQrModal(); });
         $('rotate-invite-btn').addEventListener('click', async () => {
           try {
             const view = await api('api/lobby/token/rotate', { method: 'POST', body: { tableId: State.tableId } });

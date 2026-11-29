@@ -1041,7 +1041,7 @@ async function route(req, res, pathname, query) {
           seq: d ? d.seq : row.seq,
           seatCount: st ? st.seatCount : row.seatCount,
           aiCount: st ? st.aiCount : row.aiCount,
-          turnTimeoutSec: st ? st.turnTimeoutSec : 30,
+          turnTimeoutSec: st ? st.turnTimeoutSec : 60,
           checkpoints: idx && idx.checkpoints ? idx.checkpoints.length : 0,
           seats: st ? st.seats.map((s) => ({ seat: s.seat, kind: s.kind, name: s.name || '' })) : [],
           updatedAt: row.updatedAt || 0
@@ -1058,7 +1058,7 @@ async function route(req, res, pathname, query) {
     const hostName = sanitizeName(body.name) || '';
     const seatCount = Math.max(rules.SEAT_COUNT_MIN, Math.min(rules.SEAT_COUNT_MAX, Number(body.seats) || 4));
     const robotCount = Math.max(0, Math.min(seatCount - 1, Number(body.robots) || 0));
-    const turnTimeoutSec = body.turnTimeoutSec != null ? Math.max(0, Math.min(600, Number(body.turnTimeoutSec))) : 30;
+    const turnTimeoutSec = body.turnTimeoutSec != null ? Math.max(0, Math.min(600, Number(body.turnTimeoutSec))) : 60;
     const ttlHours = body.ttlHours != null ? Number(body.ttlHours) : 24;
     const tokenExpiresAt = ttlHours > 0 ? Date.now() + ttlHours * 3600 * 1000 : 0;
 

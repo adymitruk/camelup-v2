@@ -179,7 +179,7 @@ class Store {
         seq: seq || 0,
         seatCount: state.seatCount,
         aiCount: state.aiCount,
-        turnTimeoutSec: state.turnTimeoutSec == null ? 30 : state.turnTimeoutSec,
+        turnTimeoutSec: state.turnTimeoutSec == null ? 60 : state.turnTimeoutSec,
         players: (state.players || []).map((p) => p.name),
         seats: (state.seats || []).map((s) => ({ seat: s.seat, kind: s.kind, name: s.name || '' })),
         updatedAt: Date.now()
@@ -222,7 +222,7 @@ class Store {
 
   /* ---------------- table lifecycle ---------------- */
 
-  createTable({ tableId, label, shareToken, tokenExpiresAt = 0, turnTimeoutSec = 30 } = {}) {
+  createTable({ tableId, label, shareToken, tokenExpiresAt = 0, turnTimeoutSec = 60 } = {}) {
     const id = tableId || this.newTableId();
     fs.mkdirSync(this.eventsDir(id), { recursive: true });
     this.append(id, {
@@ -232,7 +232,7 @@ class Store {
         label: label || 'Camel Up Table',
         shareToken: shareToken || null,
         tokenExpiresAt: Number(tokenExpiresAt) || 0,
-        turnTimeoutSec: turnTimeoutSec != null ? Number(turnTimeoutSec) : 30
+        turnTimeoutSec: turnTimeoutSec != null ? Number(turnTimeoutSec) : 60
       },
       actor: 'system'
     });

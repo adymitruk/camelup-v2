@@ -68,7 +68,7 @@ function createState() {
     shareToken: null,
     tokenExpiresAt: 0,         // 0 = never expires
     tokenRevoked: false,
-    turnTimeoutSec: 30,
+    turnTimeoutSec: 60,
     logs: []
   };
 }
@@ -167,7 +167,7 @@ function apply(prevState, event) {
       state.shareToken = p.shareToken || state.shareToken || null;
       state.tokenExpiresAt = p.tokenExpiresAt ? Number(p.tokenExpiresAt) : 0;
       state.tokenRevoked = false;
-      state.turnTimeoutSec = p.turnTimeoutSec != null ? Math.max(0, Math.min(600, Number(p.turnTimeoutSec))) : 30;
+      state.turnTimeoutSec = p.turnTimeoutSec != null ? Math.max(0, Math.min(600, Number(p.turnTimeoutSec))) : 60;
       state.phase = 'lobby';
       state.seats = [];
       state.seatCount = 0;
