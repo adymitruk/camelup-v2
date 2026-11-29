@@ -110,20 +110,14 @@
         <div id="lobby-seats" class="space-y-2 mb-4"></div>
 
         <div id="host-controls" class="hidden bg-black/35 rounded-2xl p-4 border border-amber-500/20 mb-3">
-          <div class="grid grid-cols-2 gap-3 mb-3">
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Players at the table</label>
-              <select id="lobby-seat-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
-            </div>
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Computer players</label>
-              <select id="lobby-ai-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
-            </div>
+          <div class="grid grid-cols-2 gap-2 mb-3">
+            <button id="add-human-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">+ Human player</button>
+            <button id="add-robot-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-100 bg-gradient-to-b from-sky-600 to-blue-800">+ Robot</button>
           </div>
-          <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+          <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">
             ▶ Start the race
           </button>
-          <p id="host-hint" class="text-[11px] text-amber-200/55 mt-2 leading-relaxed">Unfilled seats become computer players when you start.</p>
+          <p id="host-hint" class="text-[11px] text-amber-200/55 mt-2 leading-relaxed"></p>
         </div>
 
         <div id="lobby-waiting" class="hidden text-center text-xs text-amber-200/70 bg-black/25 rounded-2xl p-4 mb-3 border border-amber-500/15">
@@ -187,17 +181,11 @@
       <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
         <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
           <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🎟️</span> Create an invite link</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block text-[11px] text-amber-200/70 mb-1">Label (who it is for)</label>
               <input id="admin-invite-label" type="text" placeholder="e.g. Friday night" maxlength="40"
                 class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
-            </div>
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Seats</label>
-              <select id="admin-invite-seats" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
-                <option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
-              </select>
             </div>
             <div>
               <label class="block text-[11px] text-amber-200/70 mb-1">Link lasts for</label>
@@ -1210,38 +1198,37 @@
           ? (table.phase === 'lobby' ? 'Lobby open — pick a seat' : `Race ${table.phase}`)
           : 'You are the first here — you will host';
 
-        const seatCount = table ? table.seatCount : Math.min(invite.maxSeats, 4);
-        const aiCount = table ? table.aiCount : 0;
-        const humanSeats = Math.max(1, seatCount - aiCount);
-        const taken = new Map();
-        if (table) table.seats.forEach((s) => taken.set(s.seat, s.name));
+        // A new table starts with one seat: the first person in is the host.
+        const seats = table
+          ? table.seats.filter((row) => row.kind === 'human').sort((a, b) => a.seat - b.seat)
+          : [{ seat: 0, kind: 'human', sid: null, name: '' }];
+        const open = seats.filter((row) => !row.sid);
 
         let free = 0;
         const grid = $('seat-grid');
         grid.innerHTML = '';
-        for (let seat = 0; seat < humanSeats; seat++) {
+        seats.forEach((row) => {
           const btn = document.createElement('button');
           btn.type = 'button';
-          const occupant = taken.get(seat);
-          if (occupant) {
+          if (row.sid) {
             btn.className = 'seat-btn taken w-full px-3 py-2.5 rounded-xl bg-black/30 border border-amber-500/15 text-left';
             btn.disabled = true;
-            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/60">Seat ${seat + 1}</div>
-              <div class="text-xs font-semibold text-amber-100/70 truncate">${esc(occupant)}</div>`;
+            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/60">Seat ${row.seat + 1}</div>
+              <div class="text-xs font-semibold text-amber-100/70 truncate">${esc(row.name || 'Player')}</div>`;
           } else {
             free += 1;
             btn.className = 'seat-btn w-full px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-left';
-            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/70">Seat ${seat + 1}</div>
-              <div class="text-sm font-bold text-amber-100">${SEAT_ICONS[seat % SEAT_ICONS.length]} Open</div>`;
-            btn.dataset.seat = String(seat);
+            btn.innerHTML = `<div class="text-[10px] uppercase tracking-wider text-amber-300/70">Seat ${row.seat + 1}</div>
+              <div class="text-sm font-bold text-amber-100">${SEAT_ICONS[row.seat % SEAT_ICONS.length]} Open</div>`;
+            btn.dataset.seat = String(row.seat);
             btn.addEventListener('click', () => {
               grid.querySelectorAll('.seat-btn').forEach((b) => b.classList.remove('mine'));
               btn.classList.add('mine');
-              State.chosenSeat = seat;
+              State.chosenSeat = row.seat;
             });
           }
           grid.appendChild(btn);
-        }
+        });
         State.chosenSeat = undefined;
         $('seat-availability').textContent = `${free} open seat${free === 1 ? '' : 's'}`;
 
@@ -1252,6 +1239,9 @@
           $('join-error').classList.remove('hidden');
         } else if (table && table.phase === 'finished') {
           $('join-error').textContent = 'This race finished — ask the host to open a new round.';
+          $('join-error').classList.remove('hidden');
+        } else if (free === 0) {
+          $('join-error').textContent = 'The host has not opened a seat for you yet.';
           $('join-error').classList.remove('hidden');
         } else {
           $('join-error').classList.add('hidden');
@@ -1386,99 +1376,67 @@
         setConn('Lobby', true);
 
         const isHost = view.you.isHost;
+        const maxSeats = (view.invite && view.invite.maxSeats) || 5;
         const list = $('lobby-seats');
         list.innerHTML = '';
-        const humans = Math.max(1, st.seatCount - st.aiCount);
-        for (let seat = 0; seat < st.seatCount; seat++) {
-          const row = document.createElement('div');
-          const human = st.seats.find((s) => s.seat === seat);
-          const isHumanSeat = seat < humans;
-          if (human) {
-            row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/25';
-            const mine = human.sid === view.you.sid;
-            const hostSession = st.hostSid || st.hostPid;
-            const hostSeats = st.seats.filter((s) => s.sid === hostSession).map((s) => s.seat);
-            const isHostSeat = human.sid === hostSession && human.seat === Math.min(...hostSeats);
-            row.innerHTML = `<span class="text-sm font-semibold text-amber-100">${SEAT_ICONS[seat % 8]} ${esc(human.name)}</span>
-              <span class="text-[10px] uppercase tracking-wider ${mine ? 'text-emerald-300' : 'text-amber-300/70'}">${isHostSeat ? 'Host' : (mine ? 'This screen' : 'Remote')}</span>`;
-          } else if (isHumanSeat) {
-            row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-dashed border-amber-500/25';
-            row.innerHTML = `<span class="text-sm text-amber-200/60">${SEAT_ICONS[seat % 8]} Open seat</span><span class="text-[10px] text-amber-300/50">waiting</span>`;
-          } else {
-            row.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/20';
-            row.innerHTML = `<span class="text-sm text-sky-200/80">🤖 Computer player</span><span class="text-[10px] uppercase tracking-wider text-sky-300/60">bot</span>`;
-          }
-          list.appendChild(row);
-        }
+        const hostSession = st.hostSid || st.hostPid;
+        const hostSeats = st.seats.filter((row) => row.sid === hostSession).map((row) => row.seat);
 
-        $('lobby-status').textContent = `${st.seats.length} human seat${st.seats.length === 1 ? '' : 's'} · ${st.aiCount} bot${st.aiCount === 1 ? '' : 's'} planned`;
+        st.seats.slice().sort((a, b) => a.seat - b.seat).forEach((row) => {
+          const el = document.createElement('div');
+          const mine = row.sid && row.sid === view.you.sid;
+          if (row.kind === 'ai') {
+            el.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-sky-500/10 border border-sky-400/20';
+            el.innerHTML = `<span class="text-sm text-sky-200/85">🤖 ${esc(row.name || 'Robot')}</span>
+              <span class="text-[10px] uppercase tracking-wider text-sky-300/60">robot</span>`;
+          } else if (row.sid) {
+            el.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/25';
+            const isHostSeat = row.sid === hostSession && row.seat === Math.min(...hostSeats);
+            el.innerHTML = `<span class="text-sm font-semibold text-amber-100">${SEAT_ICONS[row.seat % 8]} ${esc(row.name)}</span>
+              <span class="text-[10px] uppercase tracking-wider ${mine ? 'text-emerald-300' : 'text-amber-300/70'}">${isHostSeat ? 'Host' : (mine ? 'You' : 'Remote')}</span>`;
+          } else {
+            el.className = 'flex items-center justify-between px-3 py-2 rounded-xl bg-black/25 border border-dashed border-amber-500/25';
+            el.innerHTML = `<span class="text-sm text-amber-200/60">${SEAT_ICONS[row.seat % 8]} Open seat — share the link</span>
+              <span class="text-[10px] text-amber-300/50">waiting</span>`;
+          }
+          if (isHost && !row.sid) {
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'ml-2 px-2 py-0.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-[11px]';
+            rm.textContent = '×';
+            rm.title = 'Remove this seat';
+            rm.addEventListener('click', () => lobbyRemove(row.seat));
+            el.appendChild(rm);
+          }
+          list.appendChild(el);
+        });
+
+        const humans = st.seats.filter((row) => row.kind === 'human').length;
+        $('lobby-status').textContent = `${st.seats.length}/${maxSeats} seats · ${humans} human · ${st.aiCount} robot${st.aiCount === 1 ? '' : 's'}`;
         $('lobby-invite-link').value = inviteLink();
-        renderAddPlayer(st, view);
 
         const controls = $('host-controls');
         controls.classList.toggle('hidden', !isHost);
         $('lobby-waiting').classList.toggle('hidden', isHost);
-
         if (isHost) {
-          const maxSeats = (view.invite && view.invite.maxSeats) || 8;
-          const seatSel = $('lobby-seat-count');
-          seatSel.innerHTML = '';
-          for (let n = 2; n <= maxSeats; n++) {
-            const o = document.createElement('option');
-            o.value = String(n); o.textContent = `${n} seats`;
-            if (n === st.seatCount) o.selected = true;
-            seatSel.appendChild(o);
-          }
-          const aiSel = $('lobby-ai-count');
-          aiSel.innerHTML = '';
-          for (let n = 0; n <= st.seatCount - 1; n++) {
-            const o = document.createElement('option');
-            o.value = String(n); o.textContent = n === 0 ? 'None' : `${n} bot${n === 1 ? '' : 's'}`;
-            if (n === st.aiCount) o.selected = true;
-            aiSel.appendChild(o);
-          }
-          $('start-game-btn').disabled = st.seats.length === 0;
-          $('host-hint').textContent = `${st.seats.length} human seat${st.seats.length === 1 ? '' : 's'} filled — unfilled seats become computer players.`;
+          const full = st.seats.length >= maxSeats;
+          $('add-human-seat').disabled = full;
+          $('add-robot-seat').disabled = full;
+          $('start-game-btn').disabled = st.seats.length < 2;
+          $('host-hint').textContent = st.seats.length < 2
+            ? 'Add at least two seats (players or robots) to start.'
+            : `${st.seats.length} seats ready. Send the link so your friends can pick the open ones.`;
         }
       }
 
-      function renderAddPlayer(st, view) {
-        let host = $('lobby-add-player');
-        if (!host) {
-          host = document.createElement('div');
-          host.id = 'lobby-add-player';
-          host.className = 'mb-4';
-          $('lobby-seats').after(host);
-        }
-        const humans = Math.max(1, st.seatCount - st.aiCount);
-        const free = [];
-        for (let s = 0; s < humans; s++) {
-          if (!st.seats.some((row) => row.seat === s)) free.push(s);
-        }
-        if (!free.length) {
-          host.innerHTML = '<p class="text-[11px] text-amber-200/45">Every seat is taken.</p>';
-          return;
-        }
-        host.innerHTML = `<button id="show-add-player" type="button" class="w-full py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold border border-amber-500/20">+ Add a player on this screen</button>
-          <div id="add-player-form" class="hidden mt-2 flex gap-2">
-            <input id="add-player-name" maxlength="16" placeholder="Name" class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100" />
-            <select id="add-player-seat" class="px-2 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-xs text-amber-100">${free.map((s) => `<option value="${s}">Seat ${s + 1}</option>`).join('')}</select>
-            <button id="add-player-btn" type="button" class="px-3 py-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 text-emerald-100 text-xs font-bold">Add</button>
-          </div>`;
-        $('show-add-player').addEventListener('click', () => $('add-player-form').classList.toggle('hidden'));
-        $('add-player-btn').addEventListener('click', async () => {
-          const name = $('add-player-name').value.trim();
-          if (!name) { showToast('Give the player a name.', 'error'); return; }
-          try {
-            const v = await api('api/seat/add', {
-              method: 'POST',
-              body: { name, seat: Number($('add-player-seat').value) }
-            });
-            render(v);
-          } catch (err) {
-            showToast(err.message, 'error');
-          }
-        });
+      async function lobbyAdd(kind) {
+        try { render(await api('api/lobby/seat', { method: 'POST', body: { kind } })); }
+        catch (err) { showToast(err.message, 'error'); }
+      }
+
+      async function lobbyRemove(seat) {
+        try { render(await api('api/lobby/remove', { method: 'POST', body: { seat } })); }
+        catch (err) { showToast(err.message, 'error'); }
       }
 
       function syncScene(st) {
@@ -1925,7 +1883,6 @@
             method: 'POST',
             body: {
               label: $('admin-invite-label').value.trim() || 'Table',
-              seats: Number($('admin-invite-seats').value),
               ttlHours: Number($('admin-invite-ttl').value)
             }
           });
@@ -1961,16 +1918,8 @@
           try { render(await api('api/start', { method: 'POST', body: {} })); }
           catch (err) { showToast(err.message, 'error'); }
         });
-        const applyConfig = async () => {
-          try {
-            render(await api('api/config', {
-              method: 'POST',
-              body: { seatCount: Number($('lobby-seat-count').value), aiCount: Number($('lobby-ai-count').value) }
-            }));
-          } catch (err) { showToast(err.message, 'error'); await refresh(); }
-        };
-        $('lobby-seat-count').addEventListener('change', applyConfig);
-        $('lobby-ai-count').addEventListener('change', applyConfig);
+        $('add-human-seat').addEventListener('click', () => lobbyAdd('human'));
+        $('add-robot-seat').addEventListener('click', () => lobbyAdd('ai'));
         $('copy-invite-btn').addEventListener('click', () => copyText($('lobby-invite-link').value, 'Invite link copied'));
 
         $('act-roll').addEventListener('click', () => act({ type: 'SHAKE' }));

@@ -146,34 +146,39 @@ function startState() {
   const tableId = store.createTable(invite);
   assert(store.invite(invite.code).tableId === tableId, 'invite must point at its table');
 
-  store.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p1', name: 'Ada', seat: 0 }, actor: 'p1' });
-  store.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p2', name: 'Bob', seat: 1 }, actor: 'p2' });
-  store.append(tableId, { type: 'SEAT_CONFIGURED', payload: { seatCount: 4, aiCount: 2 }, actor: 'p1' });
+  store.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p1', sid: 's1', name: 'Ada', seat: 0 }, actor: 's1' });
+  store.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p2', sid: 's2', name: 'Bob', seat: 1 }, actor: 's2' });
+  store.append(tableId, { type: 'SEAT_ADDED', payload: { seat: 2, kind: 'human' }, actor: 's1' });
+  store.append(tableId, { type: 'SEAT_ADDED', payload: { seat: 3, kind: 'ai', name: 'Robot' }, actor: 's1' });
 
   const live = store.state(tableId);
+  assert.strictEqual(live.seats.length, 4, 'four seats expected');
+  assert.strictEqual(live.seatCount, 4, 'seatCount is derived from the roster');
+  assert.strictEqual(live.aiCount, 1, 'one robot expected');
   const seqBefore = store.load(tableId).seq;
-  assert.strictEqual(seqBefore, 4, 'four events expected');
+  assert.strictEqual(seqBefore, 5, 'five events expected');
 
-  // A fresh process: only the snapshot + tail may be read, never a full rescan.
+  // A fresh process: only the snapshot + the newer event files may be read.
   const store2 = new Store(dir);
   store2.init();
   const reloaded = store2.state(tableId);
   assert.deepStrictEqual(JSON.parse(JSON.stringify(reloaded)), JSON.parse(JSON.stringify(live)), 'snapshot rehydration diverged');
 
-  store2.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p3', name: 'Cyd', seat: 2 }, actor: 'p3' });
+  store2.append(tableId, { type: 'PLAYER_JOINED', payload: { pid: 'p3', sid: 's3', name: 'Cyd', seat: 2 }, actor: 's3' });
   const store3 = new Store(dir);
   store3.init();
   const after = store3.state(tableId);
-  assert.strictEqual(after.seats.length, 3, 'tail events after the snapshot must be applied');
-  assert.strictEqual(store3.load(tableId).seq, 5, 'seq must continue from the log');
+  assert.strictEqual(after.seats.length, 4, 'seat count stays four');
+  assert.strictEqual(after.seats.find((s) => s.seat === 2).name, 'Cyd', 'the open seat was claimed');
+  assert.strictEqual(store3.load(tableId).seq, 6, 'seq must continue from the log');
 
   const events = store3.readEvents(tableId);
-  assert.strictEqual(events.length, 5, 'all five events must be readable');
+  assert.strictEqual(events.length, 6, 'all six events must be readable');
   const files = fs.readdirSync(path.join(store3.tableDir(tableId), 'events'))
     .filter((f) => f.endsWith('.json'));
-  assert.strictEqual(files.length, 5, 'one file per event expected');
+  assert.strictEqual(files.length, 6, 'one file per event expected');
   const nums = files.map((f) => Number(f.slice(0, 6))).sort((a, b) => a - b);
-  assert.deepStrictEqual(nums, [1, 2, 3, 4, 5], 'sequence-prefixed filenames expected');
+  assert.deepStrictEqual(nums, [1, 2, 3, 4, 5, 6], 'sequence-prefixed filenames expected');
   let prev = '0'.repeat(64);
   for (const rec of events) {
     assert.strictEqual(rec.prev_hash, prev, 'hash chain broken');

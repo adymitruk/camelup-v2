@@ -19,9 +19,9 @@ const DIE_COLOR_HEX = {
   blue: 0x2563eb, green: 0x16a34a, yellow: 0xeab308, purple: 0x9333ea,
   red: 0xdc2626, black: 0x1f2937, white: 0xf3f4f6
 };
-const AI_NAMES = ['Cleopatra AI', 'Ramses AI', 'Anubis AI', 'Nefertiti AI', 'Tut AI', 'Horus AI', 'Isis AI'];
+const AI_NAMES = ['Cleopatra AI', 'Ramses AI', 'Anubis AI', 'Nefertiti AI', 'Tut AI'];
 const SEAT_COUNT_MIN = 2;
-const SEAT_COUNT_MAX = 8;
+const SEAT_COUNT_MAX = 5;   // the real game seats up to five
 
 const camel = (id) => CAMELS.find((c) => c.id === id) || CAMELS[0];
 const clone = (v) => JSON.parse(JSON.stringify(v));
@@ -62,6 +62,11 @@ function initialLegTiles() {
   const t = {};
   RACING_IDS.forEach((id) => { t[id] = [5, 3, 2, 2]; });
   return t;
+}
+
+function recomputeSeats(state) {
+  state.seatCount = state.seats.length;
+  state.aiCount = state.seats.filter((s) => s.kind === 'ai').length;
 }
 
 function resetLegFields(state) {
@@ -127,15 +132,49 @@ function apply(prevState, event) {
     case 'PLAYER_JOINED': {
       const sid = p.sid || p.pid;
       const pid = p.pid || `p-${p.seat}-${String(sid).slice(0, 6)}`;
-      if (!state.seats.some((s) => s.pid === pid)) {
-        state.seats.push({ seat: p.seat, sid, pid, name: p.name });
-        state.seats.sort((a, b) => a.seat - b.seat);
-        if (!state.hostSid && !state.hostPid) {
-          state.hostSid = sid;
-          state.hostPid = sid;
-        }
-        log(state, `${p.name} joined seat ${p.seat + 1}.`);
+      const row = state.seats.find((s) => s.seat === p.seat);
+      if (row) {
+        // Claim a seat the host opened; never overwrite a robot or another player.
+        if (row.kind === 'ai' || row.sid) break;
+        row.sid = sid;
+        row.pid = pid;
+        row.name = p.name;
+      } else {
+        state.seats.push({ seat: p.seat, kind: 'human', sid, pid, name: p.name });
       }
+      state.seats.sort((a, b) => a.seat - b.seat);
+      recomputeSeats(state);
+      if (!state.hostSid && !state.hostPid) {
+        state.hostSid = sid;
+        state.hostPid = sid;
+      }
+      log(state, `${p.name} took seat ${p.seat + 1}.`);
+      break;
+    }
+
+    case 'SEAT_ADDED': {
+      if (state.seats.some((s) => s.seat === p.seat)) break;
+      state.seats.push({
+        seat: p.seat,
+        kind: p.kind === 'ai' ? 'ai' : 'human',
+        name: p.name || (p.kind === 'ai' ? 'Computer' : ''),
+        sid: p.sid || null,
+        pid: p.pid || null
+      });
+      state.seats.sort((a, b) => a.seat - b.seat);
+      recomputeSeats(state);
+      log(state, p.kind === 'ai'
+        ? `Computer player added to seat ${p.seat + 1}.`
+        : `${p.name ? `${p.name} added to` : 'Open seat added at'} seat ${p.seat + 1}.`);
+      break;
+    }
+
+    case 'SEAT_REMOVED': {
+      const row = state.seats.find((s) => s.seat === p.seat);
+      if (!row || row.sid) break;
+      state.seats = state.seats.filter((s) => s.seat !== p.seat);
+      recomputeSeats(state);
+      log(state, `Seat ${p.seat + 1} removed.`);
       break;
     }
 
@@ -152,9 +191,18 @@ function apply(prevState, event) {
     }
 
     case 'SEAT_CONFIGURED': {
-      state.seatCount = Math.max(SEAT_COUNT_MIN, Math.min(SEAT_COUNT_MAX, p.seatCount));
-      state.aiCount = Math.max(0, Math.min(state.seatCount - 1, p.aiCount));
-      log(state, `Table set to ${state.seatCount} seats, ${state.aiCount} computer players.`);
+      // Legacy rounds in old logs: translate the two counts into a roster.
+      const total = Math.max(SEAT_COUNT_MIN, Math.min(SEAT_COUNT_MAX, p.seatCount));
+      const bots = Math.max(0, Math.min(total - 1, p.aiCount));
+      const humans = total - bots;
+      state.seats = Array.from({ length: total }, (_, i) => ({
+        seat: i,
+        kind: i < humans ? 'human' : 'ai',
+        name: i < humans ? '' : 'Computer',
+        sid: null,
+        pid: null
+      }));
+      recomputeSeats(state);
       break;
     }
 

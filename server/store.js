@@ -112,7 +112,7 @@ class Store {
     return this.invites()[c] || null;
   }
 
-  issueInvite({ label, maxSeats = 6, ttlHours = 0 }) {
+  issueInvite({ label, maxSeats = rules.SEAT_COUNT_MAX, ttlHours = 0 }) {
     return withLock(this.invitesLock, () => {
       const invites = this.invites();
       let code;
@@ -210,7 +210,7 @@ class Store {
     fs.mkdirSync(this.eventsDir(tableId), { recursive: true });
     this.append(tableId, {
       type: 'TABLE_OPENED',
-      payload: { tableId, inviteCode: invite.code, seatCount: Math.min(invite.maxSeats, 4) },
+      payload: { tableId, inviteCode: invite.code, seatCount: 0 },
       actor: 'system'
     });
     this.updateInvite(invite.code, { tableId });

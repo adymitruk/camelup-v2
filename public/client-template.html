@@ -110,20 +110,14 @@
         <div id="lobby-seats" class="space-y-2 mb-4"></div>
 
         <div id="host-controls" class="hidden bg-black/35 rounded-2xl p-4 border border-amber-500/20 mb-3">
-          <div class="grid grid-cols-2 gap-3 mb-3">
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Players at the table</label>
-              <select id="lobby-seat-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
-            </div>
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Computer players</label>
-              <select id="lobby-ai-count" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100"></select>
-            </div>
+          <div class="grid grid-cols-2 gap-2 mb-3">
+            <button id="add-human-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">+ Human player</button>
+            <button id="add-robot-seat" type="button" class="game-btn py-2.5 rounded-xl font-bold text-xs text-stone-100 bg-gradient-to-b from-sky-600 to-blue-800">+ Robot</button>
           </div>
-          <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-amber-300 to-amber-500">
+          <button id="start-game-btn" type="button" class="game-btn w-full py-3 rounded-xl font-bold text-sm text-stone-950 bg-gradient-to-b from-emerald-300 to-emerald-500">
             ▶ Start the race
           </button>
-          <p id="host-hint" class="text-[11px] text-amber-200/55 mt-2 leading-relaxed">Unfilled seats become computer players when you start.</p>
+          <p id="host-hint" class="text-[11px] text-amber-200/55 mt-2 leading-relaxed"></p>
         </div>
 
         <div id="lobby-waiting" class="hidden text-center text-xs text-amber-200/70 bg-black/25 rounded-2xl p-4 mb-3 border border-amber-500/15">
@@ -187,17 +181,11 @@
       <div id="admin-dashboard-view" class="hidden flex-1 overflow-y-auto p-5 space-y-5">
         <div class="bg-black/35 rounded-2xl p-4 sm:p-5 border border-amber-500/25">
           <h3 class="text-sm font-bold uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2"><span>🎟️</span> Create an invite link</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="block text-[11px] text-amber-200/70 mb-1">Label (who it is for)</label>
               <input id="admin-invite-label" type="text" placeholder="e.g. Friday night" maxlength="40"
                 class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100 focus:outline-none focus:border-amber-400" />
-            </div>
-            <div>
-              <label class="block text-[11px] text-amber-200/70 mb-1">Seats</label>
-              <select id="admin-invite-seats" class="w-full px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-sm text-amber-100">
-                <option value="4" selected>4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
-              </select>
             </div>
             <div>
               <label class="block text-[11px] text-amber-200/70 mb-1">Link lasts for</label>

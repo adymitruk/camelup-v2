@@ -6,7 +6,8 @@
  *   POST /api/join               {token|none, name, seat}  -> player session
  *   GET  /api/state              projection + your seat
  *   GET  /api/poll?since=N       long poll: returns when the log moves (or after 25 s)
- *   POST /api/config             host: {seatCount, aiCount}
+ *   POST /api/lobby/seat         host: {kind:'human'|'ai'} (add a seat)
+ *   POST /api/lobby/remove       host: {seat} (empty seats and robots)
  *   POST /api/start              host: deal a round
  *   POST /api/action             {type:'SHAKE'|'LEG_BET'|'DESERT_TILE'|'RACE_BET', ...}
  *   POST /api/reset              host: reopen the table after a finished race
@@ -258,30 +259,32 @@ function dealStacks() {
 function startRound(tableId) {
   const d = store.load(tableId);
   const st = d.state;
-  const seatCount = st.seatCount;
-  const humans = [...st.seats].sort((a, b) => a.seat - b.seat);
-  const bySeat = new Map(humans.map((h) => [h.seat, h]));
-  const players = [];
-  let aiIdx = 0;
-  for (let seat = 0; seat < seatCount; seat++) {
-    const human = bySeat.get(seat);
-    if (human) {
-      players.push({ pid: human.pid, sid: human.sid, name: human.name, seat, isAI: false });
-    } else {
-      players.push({
-        pid: `ai-${tableId}-${seat}`,
-        sid: `bot-${tableId}-${seat}`,
-        name: rules.AI_NAMES[aiIdx % rules.AI_NAMES.length],
-        seat,
-        isAI: true
-      });
-      aiIdx += 1;
-    }
+  const roster = [...st.seats].sort((a, b) => a.seat - b.seat);
+  if (roster.length < rules.SEAT_COUNT_MIN) {
+    return { ok: false, error: `Add at least ${rules.SEAT_COUNT_MIN} seats (players and robots).` };
   }
+  let aiIdx = 0;
+  const players = roster.map((row) => {
+    if (row.kind === 'human' && row.sid) {
+      return { pid: row.pid, sid: row.sid, name: row.name, seat: row.seat, isAI: false };
+    }
+    // Open human seats and robots are played by the computer.
+    const name = row.name && row.kind === 'ai'
+      ? row.name
+      : rules.AI_NAMES[aiIdx++ % rules.AI_NAMES.length];
+    return {
+      pid: `ai-${tableId}-${row.seat}`,
+      sid: `bot-${tableId}-${row.seat}`,
+      name,
+      seat: row.seat,
+      isAI: true
+    };
+  });
   append(tableId, {
     type: 'GAME_STARTED',
     payload: { players, initialStacks: dealStacks(), firstPlayerIdx: 0 }
   }, 'system');
+  return { ok: true };
 }
 
 function postProcess(tableId) {
@@ -409,23 +412,32 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+function openSeats(state) {
+  return state.seats
+    .filter((row) => row.kind === 'human' && !row.sid)
+    .sort((a, b) => a.seat - b.seat);
+}
+
+function nextFreeSeat(state) {
+  const taken = new Set(state.seats.map((row) => row.seat));
+  for (let i = 0; ; i++) if (!taken.has(i)) return i;
+}
+
 function seatPlan(state, sid, wanted) {
-  const humanSeats = Math.max(1, state.seatCount - state.aiCount);
-  const taken = new Map(state.seats.map((s) => [s.seat, s]));
+  const open = openSeats(state);
+  if (!open.length) return { error: 'The host has not opened a seat for you yet.' };
   if (wanted !== null && wanted !== undefined && wanted !== '') {
     const seat = Number(wanted);
-    if (!Number.isInteger(seat) || seat < 0 || seat >= humanSeats) return { error: 'That seat is not available.' };
-    const row = taken.get(seat);
-    if (row) {
-      if (row.sid === sid) return { seat, already: true };
-      return { error: 'That seat is taken — pick another one.' };
-    }
+    const row = open.find((s) => s.seat === seat);
+    if (!row) return { error: 'That seat is not open — pick another one.' };
     return { seat };
   }
-  for (let i = 0; i < humanSeats; i++) {
-    if (!taken.has(i)) return { seat: i };
-  }
-  return { error: 'No free seats on this table.' };
+  return { seat: open[0].seat };
+}
+
+function seatCap(state) {
+  const inv = store.invite(state.inviteCode);
+  return inv ? inv.maxSeats : rules.SEAT_COUNT_MAX;
 }
 
 async function route(req, res, pathname, query) {
@@ -513,31 +525,54 @@ async function route(req, res, pathname, query) {
       return sendJson(res, 200, { ...viewFor(tableId, sid), resumed: true });
     }
 
-    const plan = seatPlan(st, sid, wanted);
-    if (plan.error) return sendJson(res, 409, { error: plan.error });
-    if (!plan.already) {
-      const pid = `p-${plan.seat}-${crypto.randomBytes(3).toString('hex')}`;
-      append(tableId, { type: 'PLAYER_JOINED', payload: { seat: plan.seat, sid, pid, name } }, sid);
-        }
+    let seat;
+    if (!st.seats.length) {
+      seat = 0; // the first person in opens seat 1 and becomes the host
+    } else {
+      const plan = seatPlan(st, sid, wanted);
+      if (plan.error) return sendJson(res, 409, { error: plan.error });
+      seat = plan.seat;
+    }
+    const pid = `p-${seat}-${crypto.randomBytes(3).toString('hex')}`;
+    append(tableId, { type: 'PLAYER_JOINED', payload: { seat, sid, pid, name } }, sid);
     setCookie(res, 'camelup_v2_player', sign({ sid, tableId, iat: Date.now() }), { secure: isSecure(req) });
     return sendJson(res, 200, { ...viewFor(tableId, sid), joined: true });
   }
 
-  if (pathname === '/api/seat/add' && method === 'POST') {
+  if (pathname === '/api/lobby/seat' && method === 'POST') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
     const d = store.load(sess.tableId);
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race already started.' });
+    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
+    if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
     const body = await readBody(req);
-    const name = sanitizeName(body.name);
-    if (!name) return sendJson(res, 400, { error: 'Give the player a name.' });
-    const plan = seatPlan(d.state, sess.sid, body.seat);
-    if (plan.error) return sendJson(res, 409, { error: plan.error });
-    if (!plan.already) {
-      const pid = `p-${plan.seat}-${crypto.randomBytes(3).toString('hex')}`;
-      append(sess.tableId, { type: 'PLAYER_JOINED', payload: { seat: plan.seat, sid: sess.sid, pid, name } }, sess.sid);
+    const kind = body.kind === 'ai' ? 'ai' : 'human';
+    if (d.state.seats.length >= seatCap(d.state)) {
+      return sendJson(res, 409, { error: `This table is full (${seatCap(d.state)} seats).` });
     }
+    const seat = nextFreeSeat(d.state);
+    const used = d.state.seats.filter((row) => row.kind === 'ai').map((row) => row.name);
+    const name = kind === 'ai'
+      ? rules.AI_NAMES.find((n) => !used.includes(n)) || `Computer ${seat + 1}`
+      : '';
+    append(sess.tableId, { type: 'SEAT_ADDED', payload: { seat, kind, name } }, sess.sid);
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
+  }
+
+  if (pathname === '/api/lobby/remove' && method === 'POST') {
+    const sess = playerSession(req);
+    if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    const d = store.load(sess.tableId);
+    if (!d) return sendJson(res, 404, { error: 'Table not found.' });
+    if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
+    if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
+    const body = await readBody(req);
+    const seat = Number(body.seat);
+    const row = d.state.seats.find((s) => s.seat === seat);
+    if (!row) return sendJson(res, 404, { error: 'No such seat.' });
+    if (row.sid) return sendJson(res, 409, { error: 'That seat has a player in it.' });
+    append(sess.tableId, { type: 'SEAT_REMOVED', payload: { seat } }, sess.sid);
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
@@ -569,29 +604,6 @@ async function route(req, res, pathname, query) {
     return sendJson(res, 200, view ? { ...view, polled: true } : { error: 'Table not found.' });
   }
 
-  if (pathname === '/api/config' && method === 'POST') {
-    const sess = playerSession(req);
-    if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
-    const d = store.load(sess.tableId);
-    if (!d) return sendJson(res, 404, { error: 'Table not found.' });
-    const st = d.state;
-    if (!isHost(st, sess.sid)) return sendJson(res, 403, { error: 'Only the host can change the table.' });
-    if (st.phase !== 'lobby') return sendJson(res, 409, { error: 'The table is already playing.' });
-
-    const body = await readBody(req);
-    const invite = store.invite(st.inviteCode);
-    const maxSeats = invite ? invite.maxSeats : rules.SEAT_COUNT_MAX;
-    const seatCount = Math.max(rules.SEAT_COUNT_MIN, Math.min(maxSeats, Number(body.seatCount) || st.seatCount));
-    const aiCount = Math.max(0, Math.min(seatCount - 1, Number(body.aiCount) || 0));
-    const humanSeats = seatCount - aiCount;
-    const highestSeat = st.seats.reduce((m, s) => Math.max(m, s.seat), -1);
-    if (highestSeat >= humanSeats) {
-      return sendJson(res, 409, { error: 'Those settings would remove a seated player.' });
-    }
-    append(sess.tableId, { type: 'SEAT_CONFIGURED', payload: { seatCount, aiCount } }, sess.sid);
-    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
-  }
-
   if (pathname === '/api/start' && method === 'POST') {
     const sess = playerSession(req);
     if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
@@ -599,8 +611,8 @@ async function route(req, res, pathname, query) {
     if (!d) return sendJson(res, 404, { error: 'Table not found.' });
     if (!isHost(d.state, sess.sid)) return sendJson(res, 403, { error: 'Only the host can start the race.' });
     if (d.state.phase !== 'lobby') return sendJson(res, 409, { error: 'The race is already running.' });
-    if (!d.state.seats.length) return sendJson(res, 409, { error: 'Nobody is seated yet.' });
-    startRound(sess.tableId);
+    const started = startRound(sess.tableId);
+    if (!started.ok) return sendJson(res, 409, { error: started.error });
     postProcess(sess.tableId);
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
