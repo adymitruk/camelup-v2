@@ -109,6 +109,35 @@
         return tex;
       }
 
+      function makePointsBadgeSprite(text, bgCss = '#065f46', borderCss = '#34d399', textCss = '#ecfdf5') {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 84;
+        const ctx = c.getContext('2d');
+        const r = 22;
+        ctx.fillStyle = bgCss;
+        ctx.beginPath();
+        ctx.moveTo(r, 8); ctx.lineTo(256 - r, 8); ctx.quadraticCurveTo(248, 8, 248, r);
+        ctx.lineTo(248, 76 - r); ctx.quadraticCurveTo(248, 76, 256 - r, 76);
+        ctx.lineTo(r, 76); ctx.quadraticCurveTo(8, 76, 8, 76 - r);
+        ctx.lineTo(8, r); ctx.quadraticCurveTo(8, 8, r, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = borderCss;
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        ctx.fillStyle = textCss;
+        ctx.font = 'bold 34px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, 128, 43);
+        const tex = new THREE.CanvasTexture(c);
+        const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+        const sp = new THREE.Sprite(mat);
+        sp.scale.set(2.3, 0.76, 1);
+        sp.renderOrder = 25;
+        return sp;
+      }
+
       const Scene3D = {
         ready: false,
         scene: null,
@@ -118,18 +147,22 @@
         pointer: null,
 
         spaceCoords: [],
+        finishCoords: [],         // Post-finish spaces 16, 17, 18 past the finish arch
+        crazyFinishCoords: [],    // Reverse runoff -1, -2, -3 past Space 1
         spaceMeshes: [],
         spaceHighlights: [],
         camelMeshes: {},
         camelTargets: {},
         tileMeshes: {},
         rolledDiceMeshes: [],
+        scoringMeshes: [],
         legStackMeshes: {},       // camelId -> { group, topMesh, pos }
         finishPiles: { winner: null, loser: null },
         ticketStack: null,
         ticketOrigin: new THREE.Vector3(-2.3, 0.45, 2.35),
         pyramidGroup: null,
         palms: [],
+        wind: { dir: 0.6, dirTarget: 0.6, strength: 0.25, target: 0.35, nextGustAt: 2.0 },
 
         // 3D characters & trays around the perimeter (keyed by seat index 0..4)
         playerStations: {},       // seat -> { group, figure, halo, orb, nameplate, trayGroup, trayPos, coinPos, cardPos, angle }
@@ -305,23 +338,67 @@
             this.spaceHighlights.push(hl);
           }
 
-          // Finish line arch between space 16 and 1
+          // Finish line arch between space 16 and 1 + checkered finish strip
           const finishAngle = (-0.5 / 16) * Math.PI * 2 - Math.PI / 2;
           const archGroup = new THREE.Group();
           const pillarMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 });
-          const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.2, 10), pillarMat);
+          const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 3.2, 12), pillarMat);
           p1.position.set(0, 1.6, -1.25);
           const p2 = p1.clone();
           p2.position.z = 1.25;
+          // Checkered banner across the arch top
+          const bCanvas = document.createElement('canvas');
+          bCanvas.width = 256; bCanvas.height = 48;
+          const bCtx = bCanvas.getContext('2d');
+          for (let x = 0; x < 16; x++) {
+            for (let y = 0; y < 3; y++) {
+              bCtx.fillStyle = (x + y) % 2 === 0 ? '#1c130a' : '#fef3c7';
+              bCtx.fillRect(x * 16, y * 16, 16, 16);
+            }
+          }
           const banner = new THREE.Mesh(
-            new THREE.BoxGeometry(0.18, 0.45, 2.8),
-            new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.3 })
+            new THREE.BoxGeometry(0.20, 0.48, 2.8),
+            new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(bCanvas), roughness: 0.45, metalness: 0.2 })
           );
           banner.position.set(0, 3.05, 0);
-          archGroup.add(p1, p2, banner);
+          // Checkered finish strip on the sand directly under the arch
+          const strip = new THREE.Mesh(
+            new THREE.BoxGeometry(0.42, 0.04, 2.4),
+            new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(bCanvas), roughness: 0.8 })
+          );
+          strip.position.set(0, 0.21, 0);
+          archGroup.add(p1, p2, banner, strip);
           archGroup.position.set(Math.cos(finishAngle) * radius, 0, Math.sin(finishAngle) * radius);
           archGroup.rotation.y = -finishAngle + Math.PI / 2;
           this.scene.add(archGroup);
+
+          // Post-finish winner's runway (spaces 16, 17, 18) sweeping cleanly THROUGH the finish arch
+          // onto the outer lane past Space 1/2/3 so finishers burst past the checkered line!
+          this.finishCoords = [];
+          for (let f = 0; f < 3; f++) {
+            const a = ((0.15 + f * 0.85) / 16) * Math.PI * 2 - Math.PI / 2;
+            const rf = 9.55 + f * 0.25;
+            const fx = Math.cos(a) * rf;
+            const fz = Math.sin(a) * rf;
+            this.finishCoords.push({ x: fx, z: fz, angle: a, heading: -a });
+          }
+
+          // Reverse runoff (-1, -2, -3) for crazy camels crossing past Space 1
+          this.crazyFinishCoords = [];
+          for (let c = 0; c < 3; c++) {
+            const a = ((-1.1 - c * 0.85) / 16) * Math.PI * 2 - Math.PI / 2;
+            const rc = 5.45;
+            const cx = Math.cos(a) * rc;
+            const cz = Math.sin(a) * rc;
+            this.crazyFinishCoords.push({ x: cx, z: cz, angle: a, heading: -a });
+          }
+        },
+
+        coordForSpace(idx) {
+          if (typeof idx === 'object' && idx !== null) return idx;
+          if (idx >= 16) return this.finishCoords[Math.min(2, idx - 16)] || this.spaceCoords[15];
+          if (idx < 0) return this.crazyFinishCoords[Math.min(2, -1 - idx)] || this.spaceCoords[0];
+          return this.spaceCoords[idx] || this.spaceCoords[0];
         },
 
         buildPyramidAndBoardStacks() {
@@ -479,30 +556,160 @@
           const spots = [
             [-17, -11], [17, -10], [-18, 12], [17, 13], [0, -19], [19, 1], [-19, 0]
           ];
-          const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
-          const leafMat = new THREE.MeshStandardMaterial({ color: 0x2f7d32, roughness: 0.75 });
+          const trunkMatA = new THREE.MeshStandardMaterial({ color: 0x6f4725, roughness: 0.92 });
+          const trunkMatB = new THREE.MeshStandardMaterial({ color: 0x5c381b, roughness: 0.95 });
+          const cocoMat = new THREE.MeshStandardMaterial({ color: 0x4a2c11, roughness: 0.75 });
+          const leafMats = [
+            new THREE.MeshStandardMaterial({ color: 0x2f8536, roughness: 0.68, side: THREE.DoubleSide }),
+            new THREE.MeshStandardMaterial({ color: 0x3b9a40, roughness: 0.65, side: THREE.DoubleSide }),
+            new THREE.MeshStandardMaterial({ color: 0x246b2c, roughness: 0.72, side: THREE.DoubleSide })
+          ];
+
+          // Build a sculpted, arched, multi-segment palm frond geometry (higher polygon count!)
+          const makeFrondGeo = (length, maxWidth, droop) => {
+            const segs = 10;
+            const positions = [];
+            const indices = [];
+            for (let i = 0; i <= segs; i++) {
+              const t = i / segs;
+              const z = t * length;
+              // Parabolic graceful arch rising slightly then drooping
+              const y = Math.sin(t * Math.PI * 0.72) * (0.45 * length * 0.28) - t * t * droop;
+              // Tapered leaflet silhouette (narrow stem -> wide feathery middle -> pointed tip)
+              const w = Math.sin(Math.pow(t, 0.72) * Math.PI) * maxWidth;
+              // Slight serrated leaflet flutter offset on alternate segments
+              const serrate = (i > 1 && i < segs && i % 2 === 0) ? 0.86 : 1.0;
+              const hw = w * serrate;
+              const vDrop = hw * 0.28; // V-shaped crease along central rachis
+              // 3 vertices per cross-section: left wing, center rib, right wing
+              positions.push(-hw, y - vDrop, z);
+              positions.push(0, y + 0.05, z);
+              positions.push(hw, y - vDrop, z);
+              if (i < segs) {
+                const row = i * 3;
+                const next = (i + 1) * 3;
+                // Left half quad (2 tris)
+                indices.push(row, next, row + 1, row + 1, next, next + 1);
+                // Right half quad (2 tris)
+                indices.push(row + 1, next + 1, row + 2, row + 2, next + 1, next + 2);
+              }
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geo.setIndex(indices);
+            geo.computeVertexNormals();
+            return geo;
+          };
+
+          const lowerFrondGeo = makeFrondGeo(3.25, 0.62, 1.35);
+          const upperFrondGeo = makeFrondGeo(2.65, 0.52, 0.78);
+
           spots.forEach(([x, z], idx) => {
             const g = new THREE.Group();
-            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.38, 4.8, 8), trunkMat);
-            trunk.position.y = 2.4;
-            trunk.rotation.z = (idx % 2 === 0 ? 1 : -1) * 0.08;
-            trunk.castShadow = true;
-            g.add(trunk);
+            const leanDir = (idx * 1.9 + 0.4) % (Math.PI * 2);
+            const leanMag = 0.55 + (idx % 3) * 0.22;
+            const height = 4.9 + (idx % 3) * 0.55;
 
-            const crown = new THREE.Group();
-            crown.position.set(trunk.rotation.z * -2.2, 4.75, 0);
-            for (let f = 0; f < 6; f++) {
-              const frond = new THREE.Mesh(new THREE.ConeGeometry(0.5, 2.5, 5), leafMat);
-              frond.rotation.z = Math.PI / 2.4;
-              frond.rotation.y = (f / 6) * Math.PI * 2;
-              frond.position.set(Math.cos(frond.rotation.y) * 0.95, -0.1, -Math.sin(frond.rotation.y) * 0.95);
-              frond.castShadow = true;
-              crown.add(frond);
+            // Curved 10-segment tapered trunk with bark rings (12 radial segments each)
+            const segCount = 10;
+            const segH = height / segCount;
+            const trunkPivot = new THREE.Group();
+            g.add(trunkPivot);
+
+            let topX = 0, topY = 0, topZ = 0;
+            for (let s = 0; s < segCount; s++) {
+              const t0 = s / segCount;
+              const t1 = (s + 1) / segCount;
+              const tm = (t0 + t1) * 0.5;
+              const rBot = 0.44 * (1 - t0 * 0.56);
+              const rTop = 0.44 * (1 - t1 * 0.56);
+              const curve0 = t0 * t0 * leanMag;
+              const curve1 = t1 * t1 * leanMag;
+              const cx = Math.cos(leanDir) * ((curve0 + curve1) * 0.5);
+              const cz = Math.sin(leanDir) * ((curve0 + curve1) * 0.5);
+              const cy = tm * height;
+
+              const segMesh = new THREE.Mesh(
+                new THREE.CylinderGeometry(rTop, rBot * 1.06, segH * 1.08, 12),
+                s % 2 === 0 ? trunkMatA : trunkMatB
+              );
+              segMesh.position.set(cx, cy, cz);
+              const dx = Math.cos(leanDir) * (curve1 - curve0);
+              const dz = Math.sin(leanDir) * (curve1 - curve0);
+              segMesh.rotation.z = -Math.atan2(dx, segH);
+              segMesh.rotation.x = Math.atan2(dz, segH);
+              segMesh.castShadow = true;
+              trunkPivot.add(segMesh);
+
+              // Subtle bark collar ring
+              if (s > 0) {
+                const ring = new THREE.Mesh(
+                  new THREE.TorusGeometry(rBot * 0.98, 0.035, 6, 12),
+                  trunkMatB
+                );
+                ring.rotation.x = Math.PI / 2;
+                ring.position.set(Math.cos(leanDir) * curve0, t0 * height, Math.sin(leanDir) * curve0);
+                trunkPivot.add(ring);
+              }
+              if (s === segCount - 1) {
+                topX = Math.cos(leanDir) * curve1;
+                topY = height;
+                topZ = Math.sin(leanDir) * curve1;
+              }
             }
-            g.add(crown);
+
+            // Crown group with coconuts + 11 multi-segment arched fronds in 2 lush tiers
+            const crown = new THREE.Group();
+            crown.position.set(topX, topY, topZ);
+
+            // Cluster of 4 coconuts under the fronds
+            for (let c = 0; c < 4; c++) {
+              const ca = (c / 4) * Math.PI * 2 + idx * 0.7;
+              const coco = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), cocoMat);
+              coco.position.set(Math.cos(ca) * 0.22, -0.18, Math.sin(ca) * 0.22);
+              coco.scale.set(1, 1.18, 1);
+              coco.castShadow = true;
+              crown.add(coco);
+            }
+
+            const frondEntries = [];
+            // Lower tier: 7 large arching fronds
+            for (let f = 0; f < 7; f++) {
+              const yaw = (f / 7) * Math.PI * 2 + idx * 0.45;
+              const holder = new THREE.Group();
+              holder.rotation.y = yaw;
+              const basePitch = 0.12 + (f % 2) * 0.08;
+              const frond = new THREE.Mesh(lowerFrondGeo, leafMats[(f + idx) % leafMats.length]);
+              frond.rotation.x = basePitch;
+              frond.castShadow = true;
+              holder.add(frond);
+              crown.add(holder);
+              frondEntries.push({ frond, yaw, basePitch, phase: idx * 1.3 + f * 0.9, flex: 1.0 });
+            }
+            // Upper tier: 5 perkier crown fronds
+            for (let f = 0; f < 5; f++) {
+              const yaw = (f / 5) * Math.PI * 2 + idx * 0.8 + 0.32;
+              const holder = new THREE.Group();
+              holder.rotation.y = yaw;
+              const basePitch = -0.34 - (f % 2) * 0.1;
+              const frond = new THREE.Mesh(upperFrondGeo, leafMats[(f + idx + 1) % leafMats.length]);
+              frond.rotation.x = basePitch;
+              frond.castShadow = true;
+              holder.add(frond);
+              crown.add(holder);
+              frondEntries.push({ frond, yaw, basePitch, phase: idx * 2.1 + f * 1.15, flex: 0.78 });
+            }
+
+            trunkPivot.add(crown);
             g.position.set(x, -0.15, z);
             this.scene.add(g);
-            this.palms.push({ crown, phase: idx * 1.1 });
+            this.palms.push({
+              trunkPivot,
+              crown,
+              fronds: frondEntries,
+              phase: idx * 1.17 + 0.3,
+              swayAmp: 0.85 + (idx % 3) * 0.18
+            });
           });
         },
 
@@ -932,20 +1139,19 @@
           this.ticketStack.children.forEach((ticket, i) => { ticket.visible = i < left; });
         },
 
-        syncCamels(stacks, instant = false) {
+        syncCamels(stacks, instant = false, finishRunoff = null, crazyRunoff = null) {
           if (!this.ready) return;
           const placed = new Set();
-          for (let s = 0; s < 16; s++) {
-            const sp = this.spaceCoords[s];
-            const stack = (stacks && stacks[s]) || [];
+          const placeStackAt = (stack, coord) => {
+            if (!coord || !Array.isArray(stack)) return;
             stack.forEach((camelId, heightIdx) => {
               placed.add(camelId);
               const def = CAMEL_DEFS.find(c => c.id === camelId);
               const target = {
-                x: sp.x,
+                x: coord.x,
                 y: 0.22 + heightIdx * 0.96,
-                z: sp.z,
-                rotY: sp.heading + (def && def.crazy ? Math.PI : 0)
+                z: coord.z,
+                rotY: coord.heading + (def && def.crazy ? Math.PI : 0)
               };
               this.camelTargets[camelId] = target;
               const mesh = this.camelMeshes[camelId];
@@ -957,6 +1163,16 @@
                 }
               }
             });
+          };
+
+          for (let s = 0; s < 16; s++) {
+            placeStackAt((stacks && stacks[s]) || [], this.spaceCoords[s]);
+          }
+          if (Array.isArray(finishRunoff)) {
+            finishRunoff.forEach((stack, fIdx) => placeStackAt(stack, this.finishCoords[fIdx]));
+          }
+          if (Array.isArray(crazyRunoff)) {
+            crazyRunoff.forEach((stack, cIdx) => placeStackAt(stack, this.crazyFinishCoords[cIdx]));
           }
           // Hide any camel not yet placed on the track (e.g. during opening setup or history scrub)
           Object.keys(this.camelMeshes).forEach((id) => {
@@ -1031,6 +1247,9 @@
             const f = this.flights.pop();
             this.scene.remove(f.mesh);
             if (f.resolve) f.resolve();
+          }
+          while (this.scoringMeshes.length) {
+            this.scene.remove(this.scoringMeshes.pop());
           }
           if (this.camelAnim) {
             const done = this.camelAnim.resolve;
@@ -1321,6 +1540,177 @@
           return this.spawnFlight(coin, fromVec, st.coinWorld, { arcH: 2.8, dur: 0.45, spin: true });
         },
 
+        /* End-of-leg 3D scoring breakdown animation:
+         * 1) Used pieces (pyramid tickets, leg bet cards, placed desert tiles) FLY UP above each player
+         * 2) PAUSE & SHOW floating 3D points badges (+5💰, +1💰, −1💰, ↩ Tile) + coin flights
+         * 3) FLY HOME cleanly to board stacks / player trays! */
+        async animateLegScoringBreakdown(breakdown, players) {
+          if (!this.ready || !breakdown || !breakdown.length || document.hidden) {
+            return this.animatePayouts(
+              (breakdown || []).map((b) => ({ playerId: b.playerId, amount: b.net })),
+              players
+            );
+          }
+
+          const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+          const pieces = [];   // { mesh, startPos, hoverPos, homePos, badgeText, badgeColors }
+          const summarySprites = [];
+          const bank = new THREE.Vector3(0, 2.4, 0);
+
+          breakdown.forEach((b) => {
+            const pl = (players || []).find((p) => p.id === b.playerId);
+            const seat = b.seat != null ? b.seat : (pl ? (pl.seat != null ? pl.seat : pl.index) : 0);
+            const st = this.playerStations[seat];
+            if (!st) return;
+
+            // Compute a neat fan tangent perpendicular to radial direction from board center
+            const rad = new THREE.Vector3(Math.cos(st.angle), 0, Math.sin(st.angle));
+            const tan = new THREE.Vector3(-Math.sin(st.angle), 0, Math.cos(st.angle));
+            const baseHover = new THREE.Vector3(
+              rad.x * 11.2,
+              3.9,
+              rad.z * 11.2
+            );
+
+            const entryPieces = [];
+
+            // 1) Pyramid tickets earned this leg -> return to board ticket stack
+            const ticketItem = (b.items || []).find((it) => it.kind === 'ticket');
+            if (ticketItem && ticketItem.count > 0) {
+              const mesh = new THREE.Mesh(
+                new THREE.BoxGeometry(0.95, 0.12, 0.68),
+                new THREE.MeshStandardMaterial({ map: makeCardTexture('#f59e0b', `🎟×${ticketItem.count}`, 'TICKET'), roughness: 0.35 })
+              );
+              mesh.castShadow = true;
+              entryPieces.push({
+                mesh,
+                startPos: st.ticketWorld.clone().add(new THREE.Vector3(0, 0.3, 0)),
+                homePos: this.ticketOrigin.clone(),
+                badgeText: `+${ticketItem.delta}💰`,
+                badgeBg: '#92400e',
+                badgeBorder: '#fbbf24',
+                badgeColor: '#fef3c7'
+              });
+            }
+
+            // 2) Leg betting cards -> return to their colored leg bet stack on the board
+            (b.items || []).filter((it) => it.kind === 'legBet').forEach((bet) => {
+              const def = CAMEL_DEFS.find((c) => c.id === bet.camelId) || CAMEL_DEFS[0];
+              const stackSlot = this.legStackMeshes[bet.camelId];
+              const mesh = new THREE.Mesh(
+                new THREE.BoxGeometry(0.86, 0.08, 1.18),
+                new THREE.MeshStandardMaterial({ map: makeCardTexture(def.css, bet.value, def.name.toUpperCase()), roughness: 0.35 })
+              );
+              mesh.castShadow = true;
+              const positive = bet.delta >= 0;
+              entryPieces.push({
+                mesh,
+                startPos: st.cardWorld.clone().add(new THREE.Vector3(0, 0.3, 0)),
+                homePos: stackSlot ? stackSlot.worldPos.clone() : bank.clone(),
+                badgeText: bet.label || `${positive ? '+' : '−'}${Math.abs(bet.delta)}💰`,
+                badgeBg: positive ? '#065f46' : '#881337',
+                badgeBorder: positive ? '#34d399' : '#fb7185',
+                badgeColor: positive ? '#ecfdf5' : '#ffe4e6'
+              });
+            });
+
+            // 3) Placed Oasis/Mirage desert tile -> lifts straight off the track & returns to player's tray!
+            if (b.desertTile && b.desertTile.spaceIdx != null) {
+              const sp = this.spaceCoords[b.desertTile.spaceIdx];
+              if (sp) {
+                const isOasis = b.desertTile.type === 'oasis';
+                const mesh = new THREE.Mesh(
+                  new THREE.CylinderGeometry(0.74, 0.78, 0.14, 18),
+                  new THREE.MeshStandardMaterial({
+                    color: isOasis ? 0x10b981 : 0xe11d48,
+                    emissive: isOasis ? 0x064e3b : 0x4c0519,
+                    roughness: 0.35
+                  })
+                );
+                mesh.castShadow = true;
+                entryPieces.push({
+                  mesh,
+                  startPos: new THREE.Vector3(sp.x, 0.45, sp.z),
+                  homePos: st.tileWorld.clone().add(new THREE.Vector3(0, 0.2, 0)),
+                  badgeText: isOasis ? '↩ Oasis' : '↩ Mirage',
+                  badgeBg: '#1e3a8a',
+                  badgeBorder: '#38bdf8',
+                  badgeColor: '#e0f2fe'
+                });
+              }
+            }
+
+            // Lay out pieces neatly in a horizontal fan above this player
+            const n = entryPieces.length;
+            entryPieces.forEach((ep, i) => {
+              const offset = (i - (n - 1) / 2) * 1.45;
+              ep.hoverPos = baseHover.clone().addScaledVector(tan, offset);
+              pieces.push(ep);
+            });
+
+            // Player net total badge above their fan
+            if (b.items && b.items.length) {
+              const netStr = `${b.name}: ${b.net >= 0 ? '+' : '−'}${Math.abs(b.net)}💰`;
+              const netSprite = makePointsBadgeSprite(
+                netStr,
+                b.net >= 0 ? '#14532d' : '#7f1d1d',
+                b.net >= 0 ? '#fbbf24' : '#f87171',
+                '#fef9c3'
+              );
+              netSprite.scale.set(3.2, 0.96, 1);
+              netSprite.position.copy(baseHover).add(new THREE.Vector3(0, 1.85, 0));
+              summarySprites.push({ sprite: netSprite, seat, net: b.net });
+            }
+          });
+
+          if (!pieces.length) return;
+
+          // PHASE 1: Fly all used pieces UP to their presentation spots
+          await Promise.all(pieces.map((ep) => {
+            this.scoringMeshes.push(ep.mesh);
+            return this.spawnFlight(ep.mesh, ep.startPos, ep.hoverPos, {
+              arcH: 1.1, dur: 0.48, spin: true, removeOnEnd: false
+            }).then(() => {
+              ep.mesh.rotation.set(0.35, 0, 0);
+            });
+          }));
+
+          // PHASE 2: Pop crisp 3D point badges above every piece + fly coins + PAUSE so everyone reads scores!
+          const activeBadges = [];
+          pieces.forEach((ep) => {
+            const sp = makePointsBadgeSprite(ep.badgeText, ep.badgeBg, ep.badgeBorder, ep.badgeColor);
+            sp.position.copy(ep.hoverPos).add(new THREE.Vector3(0, 0.95, 0));
+            this.scene.add(sp);
+            this.scoringMeshes.push(sp);
+            activeBadges.push(sp);
+          });
+          const coinJobs = [];
+          summarySprites.forEach(({ sprite, seat, net }) => {
+            this.scene.add(sprite);
+            this.scoringMeshes.push(sprite);
+            activeBadges.push(sprite);
+            if (net > 0) coinJobs.push(this.animateCoinToPlayer(bank, seat));
+          });
+          await Promise.all([...coinJobs, pause(1750)]);
+
+          // Remove point badges before sending pieces home
+          activeBadges.forEach((sp) => {
+            this.scene.remove(sp);
+            const idx = this.scoringMeshes.indexOf(sp);
+            if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+          });
+
+          // PHASE 3: Fly every piece cleanly HOME (tickets -> board stack, leg bets -> colored stacks, tiles -> trays)
+          await Promise.all(pieces.map((ep) => {
+            const idx = this.scoringMeshes.indexOf(ep.mesh);
+            if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+            this.scene.remove(ep.mesh);
+            return this.spawnFlight(ep.mesh, ep.hoverPos, ep.homePos, {
+              arcH: 2.2, dur: 0.56, spin: true, removeOnEnd: true
+            });
+          }));
+        },
+
         animatePayouts(payouts, players) {
           if (!this.ready || !payouts || !payouts.length) return Promise.resolve();
           const bank = new THREE.Vector3(0, 2.2, 0);
@@ -1503,9 +1893,38 @@
             this.updateCameraPos();
           }
 
-          // Sway palm crowns gently
+          // Random gusty desert wind simulation + natural palm trunk & frond sway
+          if (timeSec >= this.wind.nextGustAt) {
+            this.wind.nextGustAt = timeSec + 2.2 + Math.random() * 4.2;
+            // Randomly cycle between calm breeze (0.15), moderate wind (0.5), and strong gust (1.15)
+            const r = Math.random();
+            this.wind.target = r < 0.3 ? (0.12 + Math.random() * 0.18) : (r < 0.72 ? (0.38 + Math.random() * 0.32) : (0.78 + Math.random() * 0.45));
+            this.wind.dirTarget = this.wind.dir + (Math.random() - 0.5) * 1.4;
+          }
+          this.wind.strength += (this.wind.target - this.wind.strength) * Math.min(1, dt * 1.4);
+          this.wind.dir += (this.wind.dirTarget - this.wind.dir) * Math.min(1, dt * 0.5);
+          const wx = Math.cos(this.wind.dir);
+          const wz = Math.sin(this.wind.dir);
+
           this.palms.forEach((p) => {
-            p.crown.rotation.z = Math.sin(timeSec * 1.4 + p.phase) * 0.06;
+            const gustWave = this.wind.strength * (0.75 + 0.25 * Math.sin(timeSec * 1.7 + p.phase)) * (p.swayAmp || 1);
+            if (p.trunkPivot) {
+              p.trunkPivot.rotation.z = -wx * gustWave * 0.085 + Math.sin(timeSec * 1.1 + p.phase) * 0.015;
+              p.trunkPivot.rotation.x = wz * gustWave * 0.085 + Math.cos(timeSec * 0.95 + p.phase) * 0.015;
+            }
+            if (p.fronds && p.fronds.length) {
+              p.fronds.forEach((fe) => {
+                // Alignment of this frond with the wind direction determines dip vs lift + flutter
+                const align = Math.cos(fe.yaw - this.wind.dir);
+                const flutter = Math.sin(timeSec * (3.6 + this.wind.strength * 3.8) + fe.phase) * (0.045 + this.wind.strength * 0.11);
+                const gustBend = align * gustWave * 0.22;
+                fe.frond.rotation.x = fe.basePitch + (gustBend + flutter) * fe.flex;
+                fe.frond.rotation.z = Math.sin(fe.yaw - this.wind.dir) * gustWave * 0.14 * fe.flex
+                  + Math.cos(timeSec * 2.9 + fe.phase) * (0.02 + this.wind.strength * 0.05);
+              });
+            } else if (p.crown) {
+              p.crown.rotation.z = Math.sin(timeSec * 1.4 + p.phase) * (0.06 + gustWave * 0.12);
+            }
           });
 
           // Pyramid rattle animation
@@ -1592,8 +2011,8 @@
               const u = Math.min(1, a.segT / a.segDur);
               const fromEntry = a.path[a.segIdx];
               const toEntry = a.path[a.segIdx + 1];
-              const fromSp = typeof fromEntry === 'object' ? fromEntry : (this.spaceCoords[fromEntry] || this.spaceCoords[0]);
-              const toSp = typeof toEntry === 'object' ? toEntry : (this.spaceCoords[toEntry] || this.spaceCoords[0]);
+              const fromSp = this.coordForSpace(fromEntry);
+              const toSp = this.coordForSpace(toEntry);
               const isLastSeg = a.segIdx === a.path.length - 2;
               // If sliding under on a mirage pullback, keep low while arriving; otherwise hop!
               const hopH = (isLastSeg && a.landUnder) ? Math.sin(u * Math.PI) * 0.22 : Math.sin(u * Math.PI) * 0.85;

@@ -159,6 +159,8 @@
         animQueue: [],
         animating: false,
         visualStacks: null,
+        visualFinishRunoff: [[], [], []],
+        visualCrazyRunoff: [[], [], []],
         visualPlayers: null,
         visualDesertTiles: {},
         visualLegTiles: null,
@@ -166,6 +168,8 @@
         visualDice: [],
         visualWinnerBets: 0,
         visualLoserBets: 0,
+        prevLeaderboardRanks: {},
+        rankDeltas: {},
 
         // Outcome banner timer
         outcomeTimeout: null,
@@ -264,6 +268,7 @@
         stopPickerPoll();
         stopTablePoll();
         $('token-gate-overlay').classList.remove('hidden');
+        $('token-gate-overlay').classList.add('flex');
         $('gate-card').classList.remove('hidden');
         $('unpeek-btn').classList.add('hidden');
         $('toggle-peek-btn').classList.add('hidden');
@@ -322,6 +327,7 @@
         State.addingLocal = false;
         State.inviteToken = token || '';
         $('token-gate-overlay').classList.remove('hidden');
+        $('token-gate-overlay').classList.add('flex');
         $('gate-card').classList.remove('hidden');
         $('unpeek-btn').classList.add('hidden');
         $('toggle-peek-btn').classList.add('hidden');
@@ -632,6 +638,7 @@
         State.pendingRenameCommit = null;
         stopPickerPoll();
         $('token-gate-overlay').classList.add('hidden');
+        $('token-gate-overlay').classList.remove('flex');
         const hud = $('game-hud');
         hud.classList.remove('hidden');
         hud.classList.add('flex');
@@ -656,6 +663,10 @@
             const emptyStacks = Array.from({ length: 16 }, () => []);
             const playersWithPresence = mergePresence(st.players, view ? view.players : []);
             State.visualStacks = emptyStacks.map((a) => [...a]);
+            State.visualFinishRunoff = [[], [], []];
+            State.visualCrazyRunoff = [[], [], []];
+            State.prevLeaderboardRanks = {};
+            State.rankDeltas = {};
             State.visualPlayers = JSON.parse(JSON.stringify(playersWithPresence));
             State.visualDesertTiles = {};
             State.visualLegTiles = { blue: [5,3,2,2], green: [5,3,2,2], yellow: [5,3,2,2], purple: [5,3,2,2], red: [5,3,2,2] };
@@ -714,6 +725,8 @@
       function snapSceneToState(st, view) {
         const playersWithPresence = mergePresence(st.players, view ? view.players : []);
         State.visualStacks = st.stacks.map((a) => [...a]);
+        State.visualFinishRunoff = (st.finishRunoff || [[], [], []]).map((a) => [...a]);
+        State.visualCrazyRunoff = (st.crazyRunoff || [[], [], []]).map((a) => [...a]);
         State.visualPlayers = JSON.parse(JSON.stringify(playersWithPresence));
         State.visualDesertTiles = JSON.parse(JSON.stringify(st.desertTiles || {}));
         State.visualLegTiles = JSON.parse(JSON.stringify(st.legTiles || {}));
@@ -722,7 +735,7 @@
         State.visualWinnerBets = (st.overallWinnerBets || []).length;
         State.visualLoserBets = (st.overallLoserBets || []).length;
 
-        Scene3D.syncCamels(st.stacks, true);
+        Scene3D.syncCamels(st.stacks, true, st.finishRunoff, st.crazyRunoff);
         Scene3D.syncTickets(State.visualTickets);
         Scene3D.syncRolledDice(State.visualDice);
         Scene3D.syncDesertTiles(st.desertTiles || {}, playersWithPresence);
@@ -833,19 +846,34 @@
                 let landUnder = false;
 
                 const stepTo = (target) => {
-                  const cl = Math.max(0, Math.min(15, target));
+                  const cl = Math.max(-3, Math.min(18, target));
                   let cur = waypoints[waypoints.length - 1];
                   const sd = cl >= cur ? 1 : -1;
                   while (cur !== cl) { cur += sd; waypoints.push(cur); }
                 };
 
+                const placeVisual = (space, onTop) => {
+                  if (!Array.isArray(State.visualFinishRunoff)) State.visualFinishRunoff = [[], [], []];
+                  if (!Array.isArray(State.visualCrazyRunoff)) State.visualCrazyRunoff = [[], [], []];
+                  if (space >= 16) {
+                    State.visualFinishRunoff[Math.min(2, space - 16)].push(...moving);
+                  } else if (space < 0) {
+                    State.visualCrazyRunoff[Math.min(2, -1 - space)].push(...moving);
+                  } else if (onTop) {
+                    State.visualStacks[space].push(...moving);
+                  } else {
+                    State.visualStacks[space].unshift(...moving);
+                  }
+                };
+
                 if (!p.isCrazy && dest >= 16) {
-                  stepTo(15);
-                  State.visualStacks[15].push(...moving);
+                  const over = Math.min(18, dest);
+                  stepTo(over);
+                  placeVisual(over, true);
                 } else if (p.isCrazy && dest < 0) {
-                  stepTo(0);
-                  State.visualStacks[0].unshift(...moving);
-                  landUnder = true;
+                  const under = Math.max(-3, dest);
+                  stepTo(under);
+                  placeVisual(under, true);
                 } else {
                   stepTo(dest);
                   const tile = State.visualDesertTiles[dest];
@@ -856,38 +884,44 @@
                     if (tile.type === 'oasis') {
                       const nxt = dest + dir;
                       if (!p.isCrazy && nxt >= 16) {
-                        State.visualStacks[15].push(...moving);
+                        const over = Math.min(18, nxt);
+                        stepTo(over);
+                        placeVisual(over, true);
                       } else if (p.isCrazy && nxt < 0) {
-                        State.visualStacks[0].unshift(...moving);
-                        landUnder = true;
+                        const under = Math.max(-3, nxt);
+                        stepTo(under);
+                        placeVisual(under, true);
                       } else {
                         waypoints.push(nxt);
-                        State.visualStacks[nxt].push(...moving);
+                        placeVisual(nxt, true);
                       }
                     } else {
                       // Boo / Mirage: hop BACK 1 space and tuck UNDERNEATH!
                       landUnder = true;
                       const back = dest - dir;
                       if (back < 0) {
-                        waypoints.push(0);
-                        State.visualStacks[0].unshift(...moving);
+                        const under = Math.max(-3, back);
+                        stepTo(under);
+                        placeVisual(under, true);
+                        landUnder = false;
                       } else if (back > 15) {
-                        waypoints.push(15);
-                        State.visualStacks[15].push(...moving);
+                        const over = Math.min(18, back);
+                        stepTo(over);
+                        placeVisual(over, true);
                         landUnder = false;
                       } else {
                         waypoints.push(back);
-                        State.visualStacks[back].unshift(...moving);
+                        placeVisual(back, false);
                       }
                     }
                   } else {
-                    State.visualStacks[dest].push(...moving);
+                    placeVisual(dest, true);
                   }
                 }
 
                 // Set final camel targets BEFORE waypoint anim starts so existing camels on destination
                 // lift smoothly when landUnder=true (Boo)!
-                Scene3D.syncCamels(State.visualStacks, false);
+                Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
                 await Scene3D.animateCamelMove({
                   movingGroup: moving,
                   path: waypoints,
@@ -895,7 +929,7 @@
                   tileHit,
                   players
                 });
-                Scene3D.syncCamels(State.visualStacks, false);
+                Scene3D.syncCamels(State.visualStacks, false, State.visualFinishRunoff, State.visualCrazyRunoff);
                 if (tileHit) {
                   SoundFX.playCoin();
                   Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
@@ -941,14 +975,44 @@
               Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
             } else if (ev.type === 'LEG_SCORED') {
               SoundFX.playCoin();
-              await Scene3D.animatePayouts(p.payouts || [], players);
+              showLegOutcome(p.legNumber, p.lines || []);
+              // Build breakdown if present (or synthesize from visual trays + desert tiles for older events)
+              let breakdown = p.breakdown;
+              if (!Array.isArray(breakdown)) {
+                breakdown = players.map((pl) => {
+                  const items = [];
+                  const tix = pl.pyramidTickets || 0;
+                  if (tix > 0) items.push({ kind: 'ticket', count: tix, delta: tix, label: `+${tix}💰` });
+                  const payRow = (p.payouts || []).find((r) => r.playerId === pl.id);
+                  (pl.legBets || []).forEach((b) => {
+                    items.push({ kind: 'legBet', camelId: b.camelId, value: b.value, delta: 0, label: `${camelOf(b.camelId).name} ${b.value}` });
+                  });
+                  let dt = null;
+                  Object.entries(State.visualDesertTiles || {}).forEach(([k, v]) => {
+                    if (v && v.playerId === pl.id) dt = { spaceIdx: Number(k), type: v.type };
+                  });
+                  return { playerId: pl.id, seat: pl.seat, name: pl.name, items, desertTile: dt, net: payRow ? payRow.amount : 0 };
+                }).filter((b) => b.items.length || b.desertTile);
+              }
+              // Clear used pieces from trays & track as they lift into the air!
+              players.forEach((pl) => { pl.legBets = []; pl.pyramidTickets = 0; });
+              State.visualDesertTiles = {};
+              Scene3D.syncDesertTiles({}, players);
+              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', {}, hostSid);
+
+              // Pieces fly UP -> PAUSE & SHOW POINTS -> FLY HOME!
+              await Scene3D.animateLegScoringBreakdown(breakdown, players);
+
+              // Now apply coin changes and animate Leaderboard rank fly-out / fly-in!
               (p.payouts || []).forEach((row) => {
                 const pl = findPl(row.playerId);
                 if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
               });
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
-              showLegOutcome(p.legNumber, p.lines || []);
-              await sleep(650);
+              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', {}, hostSid);
+              if (State.view) {
+                renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
+              }
+              await sleep(450);
             } else if (ev.type === 'LEG_STARTED') {
               State.visualTickets = 5;
               State.visualDice = [];
@@ -968,7 +1032,15 @@
             } else if (ev.type === 'RACE_SCORED') {
               SoundFX.playFanfare();
               await Scene3D.animatePayouts(p.payouts || [], players);
-              if (State.view) showRaceOutcome(State.view.state, State.view);
+              (p.payouts || []).forEach((row) => {
+                const pl = findPl(row.playerId);
+                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
+              });
+              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'finished', {}, hostSid);
+              if (State.view) {
+                renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'finished', hostSid);
+                showRaceOutcome(State.view.state, State.view);
+              }
             }
           }
         } finally {
@@ -998,6 +1070,7 @@
         $('game-hud').classList.add('hidden');
         $('game-hud').classList.remove('flex');
         $('token-gate-overlay').classList.remove('hidden');
+        $('token-gate-overlay').classList.add('flex');
         $('gate-base-view').classList.add('hidden');
         $('gate-join-view').classList.add('hidden');
         $('gate-lobby-view').classList.remove('hidden');
@@ -1290,82 +1363,120 @@
       }
 
       function renderScoreboard(stacks, players, currentPlayerIdx, phase, hostSid) {
-        const camelOrder = getStandings({ stacks });
-        const sbCamels = $('scoreboard-camels');
-        if (sbCamels) {
-          sbCamels.innerHTML = '';
-          camelOrder.forEach((s, i) => {
-            const def = camelOf(s.id);
-            const row = document.createElement('div');
-            row.className = 'flex items-center justify-between bg-black/30 px-2 py-1 rounded-lg';
-            row.innerHTML = `<div class="flex items-center gap-1.5 min-w-0">
-                <span class="text-[10px] text-amber-300/80 font-mono w-4">#${i + 1}</span>
-                <span class="w-2.5 h-2.5 rounded-full shrink-0 border border-white/25" style="background:${def.css}"></span>
-                <span class="font-semibold truncate">${def.name}</span>
-              </div>
-              <span class="font-mono text-[10px] text-amber-200/85">S${s.space}</span>`;
-            sbCamels.appendChild(row);
-          });
+        const sbPlayers = $('scoreboard-players');
+        if (!sbPlayers || State.renamingSeat !== null) return;
+
+        const now = Date.now();
+        const hostSeatNum = primaryHostSeat(players, hostSid);
+        const mySid = State.view && State.view.you ? State.view.you.sid : null;
+        const ranked = (players || [])
+          .map((p, idx) => ({ p, idx, seat: p.seat != null ? p.seat : idx }))
+          .sort((a, b) => (b.p.coins - a.p.coins) || (a.idx - b.idx));
+
+        // Compute new ranks & detect rank position changes for fly-out / fly-in + +/- change badge!
+        let rank = 0;
+        let prevCoins = null;
+        const newRanks = {};
+        const hadBaseline = Object.keys(State.prevLeaderboardRanks || {}).length > 0;
+        const freshMoved = new Set();
+
+        const rows = ranked.map((entry, pos) => {
+          if (entry.p.coins !== prevCoins) { rank = pos + 1; prevCoins = entry.p.coins; }
+          const pid = entry.p.id || String(entry.seat);
+          newRanks[pid] = rank;
+          if (hadBaseline && State.prevLeaderboardRanks[pid] != null) {
+            const diff = State.prevLeaderboardRanks[pid] - rank; // positive = climbed up!
+            if (diff !== 0) {
+              State.rankDeltas[pid] = { delta: diff, expiresAt: now + 4500 };
+              freshMoved.add(pid);
+            }
+          }
+          return { ...entry, rank, pid };
+        });
+
+        if (rows.length) {
+          State.prevLeaderboardRanks = newRanks;
         }
 
-        const sbPlayers = $('scoreboard-players');
-        if (sbPlayers && State.renamingSeat === null) {
-          sbPlayers.innerHTML = '';
-          const hostSeatNum = primaryHostSeat(players, hostSid);
-          const mySid = State.view && State.view.you ? State.view.you.sid : null;
-          const ranked = (players || [])
-            .map((p, idx) => ({ p, idx, seat: p.seat != null ? p.seat : idx }))
-            .sort((a, b) => (b.p.coins - a.p.coins) || (a.idx - b.idx));
-          let rank = 0;
-          let prevCoins = null;
-          ranked.forEach(({ p, idx, seat }, pos) => {
-            if (p.coins !== prevCoins) { rank = pos + 1; prevCoins = p.coins; }
-            const ch = characterOf(seat);
-            const isCurr = idx === currentPlayerIdx && phase === 'playing';
-            const isHostPl = !p.isAI && seat === hostSeatNum;
-            const isMine = !p.isAI && mySid && p.sid === mySid;
-            const connected = p.isAI ? true : (p.connected !== false);
-            const row = document.createElement('div');
-            row.className = `flex items-center justify-between gap-1 px-2 py-1 rounded-lg border-l-2 ${
-              isCurr ? 'bg-amber-500/20' : 'bg-black/30'
-            }`;
-            row.style.borderLeftColor = ch.color;
-            row.innerHTML = `<div class="flex items-center gap-1 min-w-0">
-                <span class="text-[10px] font-mono text-amber-300/75 w-4">#${rank}</span>
-                <span class="w-1.5 h-1.5 rounded-full shrink-0 ${p.isAI ? 'bg-sky-400' : (connected ? 'bg-emerald-400' : 'bg-rose-400')}"></span>
-                ${isHostPl ? '<span title="Host" class="text-[10px] shrink-0">👑</span>' : ''}
-                <span class="truncate font-semibold" style="color:${ch.color}">${ch.icon} ${esc(p.name)}</span>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                ${isMine ? '<button type="button" data-rename="1" title="Rename yourself" class="text-[10px] opacity-75 hover:opacity-100">✏️</button>' : ''}
-                <span class="font-mono text-[11px] text-amber-200">${p.coins}💰</span>
-              </div>`;
-            const rBtn = row.querySelector('[data-rename="1"]');
-            if (rBtn) {
-              rBtn.onclick = (e) => {
-                e.stopPropagation();
-                openInlineRename(row, seat, p.name, (view) => {
-                  if (view) {
-                    State.view = view;
-                    snapSceneToState(view.state, view);
-                    renderHud(view.state, view);
-                  } else if (State.view) {
-                    renderHud(State.view.state, State.view);
-                  }
-                });
-              };
-            }
-            sbPlayers.appendChild(row);
-          });
-        }
+        // Prune expired delta badges
+        Object.keys(State.rankDeltas).forEach((pid) => {
+          if (State.rankDeltas[pid].expiresAt <= now) delete State.rankDeltas[pid];
+        });
+
+        sbPlayers.innerHTML = '';
+        rows.forEach(({ p, idx, seat, rank: r, pid }) => {
+          const ch = characterOf(seat);
+          const isCurr = idx === currentPlayerIdx && phase === 'playing';
+          const isHostPl = !p.isAI && seat === hostSeatNum;
+          const isMine = !p.isAI && mySid && p.sid === mySid;
+          const connected = p.isAI ? true : (p.connected !== false);
+          const deltaInfo = State.rankDeltas[pid];
+          const delta = deltaInfo ? deltaInfo.delta : 0;
+          const animClass = freshMoved.has(pid) ? (delta > 0 ? 'lb-fly-up' : 'lb-fly-down') : '';
+
+          const deltaBadge = delta > 0
+            ? `<span class="px-1.5 py-0.5 rounded-full bg-emerald-500/30 text-emerald-200 border border-emerald-400/50 text-[9px] font-extrabold shrink-0">▲+${delta}</span>`
+            : (delta < 0
+              ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-500/30 text-rose-200 border border-rose-400/50 text-[9px] font-extrabold shrink-0">▼${delta}</span>`
+              : '');
+
+          const row = document.createElement('div');
+          row.className = `flex items-center justify-between gap-1 px-2 py-1 rounded-lg border-l-2 ${
+            isCurr ? 'bg-amber-500/20' : 'bg-black/30'
+          } ${animClass}`;
+          row.style.borderLeftColor = ch.color;
+          row.innerHTML = `<div class="flex items-center gap-1 min-w-0">
+              <span class="text-[10px] font-mono text-amber-300/75 w-4">#${r}</span>
+              <span class="w-1.5 h-1.5 rounded-full shrink-0 ${p.isAI ? 'bg-sky-400' : (connected ? 'bg-emerald-400' : 'bg-rose-400')}"></span>
+              ${isHostPl ? '<span title="Host" class="text-[10px] shrink-0">👑</span>' : ''}
+              <span class="truncate font-semibold" style="color:${ch.color}">${ch.icon} ${esc(p.name)}</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              ${deltaBadge}
+              ${isMine ? '<button type="button" data-rename="1" title="Rename yourself" class="text-[10px] opacity-75 hover:opacity-100">✏️</button>' : ''}
+              <span class="font-mono text-[11px] text-amber-200">${p.coins}💰</span>
+            </div>`;
+          const rBtn = row.querySelector('[data-rename="1"]');
+          if (rBtn) {
+            rBtn.onclick = (e) => {
+              e.stopPropagation();
+              openInlineRename(row, seat, p.name, (view) => {
+                if (view) {
+                  State.view = view;
+                  snapSceneToState(view.state, view);
+                  renderHud(view.state, view);
+                } else if (State.view) {
+                  renderHud(State.view.state, State.view);
+                }
+              });
+            };
+          }
+          sbPlayers.appendChild(row);
+        });
       }
 
       function getStandings(st) {
         const order = [];
+        if (st && Array.isArray(st.finishRunoff)) {
+          for (let f = st.finishRunoff.length - 1; f >= 0; f--) {
+            const stack = st.finishRunoff[f] || [];
+            for (let h = stack.length - 1; h >= 0; h--) {
+              if (RACING_IDS.includes(stack[h])) order.push({ id: stack[h], space: 17 + f });
+            }
+          }
+        }
         for (let s = 15; s >= 0; s--) {
-          const stack = (st.stacks && st.stacks[s]) || [];
+          const stack = (st && st.stacks && st.stacks[s]) || [];
           for (let h = stack.length - 1; h >= 0; h--) {
             if (RACING_IDS.includes(stack[h])) order.push({ id: stack[h], space: s + 1 });
+          }
+        }
+        if (st && Array.isArray(st.crazyRunoff)) {
+          for (let c = 0; c < st.crazyRunoff.length; c++) {
+            const stack = st.crazyRunoff[c] || [];
+            for (let h = stack.length - 1; h >= 0; h--) {
+              if (RACING_IDS.includes(stack[h])) order.push({ id: stack[h], space: -c });
+            }
           }
         }
         return order;
@@ -1626,10 +1737,15 @@
       /* ===================================================================
          NON-OBSCURING 3D ADMIN HISTORY SCRUBBER
          =================================================================== */
+      let replayReqId = 0;
+
       async function loadReplay(seq) {
         if (!State.replay) return;
+        const myReq = ++replayReqId;
         try {
           const d = await api(`api/admin/replay?table=${encodeURIComponent(State.replay.tableId)}&seq=${encodeURIComponent(seq)}`);
+          if (!State.replay || myReq !== replayReqId) return;
+          if (!Scene3D.ready) Scene3D.init();
           State.replay.seq = d.seq;
           State.replay.last = d.lastSeq;
           $('replay-game-id').textContent = d.state.label || d.tableId;
@@ -1655,7 +1771,12 @@
             return `<div class="flex justify-between"><span style="color:${ch.color}">${h}${ch.icon} ${esc(p.name)}</span>
               <span class="font-mono">${p.coins}💰 · 🎟${p.pyramidTickets || 0} · 🃏${p.raceCardsLeft == null ? 5 : p.raceCardsLeft}</span></div>`;
           }).join('');
-          Scene3D.syncCamels(d.state.stacks || Array.from({ length: 16 }, () => []), true);
+          Scene3D.syncCamels(
+            d.state.stacks || Array.from({ length: 16 }, () => []),
+            true,
+            d.state.finishRunoff || [[], [], []],
+            d.state.crazyRunoff || [[], [], []]
+          );
           Scene3D.syncTickets(d.state.pyramidTicketsLeft == null ? 5 : d.state.pyramidTicketsLeft);
           Scene3D.syncDesertTiles(d.state.desertTiles || {}, d.state.players || []);
           Scene3D.syncRolledDice(d.state.rolledDiceHistory || []);
@@ -1666,6 +1787,7 @@
           } else {
             Scene3D.syncLobbySeats(d.state.seats || [], d.state.hostSid);
           }
+          Scene3D.onResize();
         } catch (err) {
           showToast(err.message, 'error');
           stopReplayPlay();
@@ -1695,12 +1817,21 @@
 
       async function openReplayFor(tableId) {
         closeAdmin();
+        closeQrModal();
+        hideOutcomeBanner();
+        stopPickerPoll();
+        // Guarantee the 3D scene is initialized, sized, and unobstructed before loading replay!
+        if (!Scene3D.ready) Scene3D.init();
         $('token-gate-overlay').classList.add('hidden');
+        $('token-gate-overlay').classList.remove('flex');
         $('game-hud').classList.add('hidden');
         $('game-hud').classList.remove('flex');
+        $('replay-info-card').classList.add('hidden');
         State.replay = { active: true, tableId, seq: 0, last: 0, playing: false, timer: null };
         $('replay-hud').classList.remove('hidden');
         $('replay-hud').classList.add('flex');
+        Scene3D.onResize();
+        Scene3D.resetCamera();
         await loadReplay('last');
       }
 

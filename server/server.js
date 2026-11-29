@@ -438,12 +438,12 @@ function postProcess(tableId) {
       type: 'LEG_SCORED',
       payload: {
         legNumber: st.leg, endedBy: 'finish', order: legPart.order,
-        payouts: legPart.payouts, lines: legPart.lines
+        payouts: legPart.payouts, breakdown: legPart.breakdown, lines: legPart.lines
       }
     }, 'system');
 
     st = store.state(tableId);
-    const standings = rules.getStandings(st.stacks);
+    const standings = rules.getStandings(st.stacks, st.finishRunoff, st.crazyRunoff);
     const winner = st.winnerCamelId || (standings[0] && standings[0].id);
     const loser = standings.length ? standings[standings.length - 1].id : null;
     const overall = rules.overallScoring(st, winner, loser);
@@ -465,7 +465,7 @@ function postProcess(tableId) {
       type: 'LEG_SCORED',
       payload: {
         legNumber: st.leg, endedBy: 'tickets', order: legPart.order,
-        payouts: legPart.payouts, lines: legPart.lines
+        payouts: legPart.payouts, breakdown: legPart.breakdown, lines: legPart.lines
       }
     }, 'system');
     const nextLeg = st.leg + 1;

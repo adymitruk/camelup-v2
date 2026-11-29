@@ -40,6 +40,20 @@
     .seat-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.12); }
     .seat-btn.taken { opacity: .55; }
     .seat-btn.mine { outline: 2px solid rgba(251,191,36,.95); background: rgba(245,158,11,.22); }
+    @keyframes lbFlyUp {
+      0%   { transform: translateX(0) scale(1); background: rgba(16,185,129,.18); }
+      32%  { transform: translateX(46px) scale(1.07); background: rgba(16,185,129,.42); box-shadow: 0 0 18px rgba(52,211,153,.55); }
+      62%  { transform: translateX(46px) scale(1.05); background: rgba(16,185,129,.35); }
+      100% { transform: translateX(0) scale(1); background: rgba(16,185,129,.14); }
+    }
+    @keyframes lbFlyDown {
+      0%   { transform: translateX(0) scale(1); background: rgba(244,63,94,.16); }
+      32%  { transform: translateX(42px) scale(1.04); background: rgba(244,63,94,.36); box-shadow: 0 0 16px rgba(251,113,133,.5); }
+      62%  { transform: translateX(42px) scale(1.02); background: rgba(244,63,94,.28); }
+      100% { transform: translateX(0) scale(1); background: rgba(244,63,94,.12); }
+    }
+    .lb-fly-up   { animation: lbFlyUp 1.05s cubic-bezier(.22,1,.36,1) both; position: relative; z-index: 5; }
+    .lb-fly-down { animation: lbFlyDown 1.05s cubic-bezier(.22,1,.36,1) both; position: relative; z-index: 4; }
   </style>
 </head>
 <body>
@@ -209,20 +223,16 @@
 
     <!-- MIDDLE: Persistent left Scoreboard + non-blocking right-edge drawers (center 3D board stays 100% open!) -->
     <div class="relative flex-1 pointer-events-none">
-      <!-- ALWAYS-VISIBLE SCOREBOARD (left edge: Camel Race Positions + Player Standings) -->
-      <div id="hud-scoreboard" class="absolute top-2 left-0 w-44 sm:w-48 desert-panel rounded-2xl p-2.5 pointer-events-auto flex flex-col gap-2 max-h-[66vh] overflow-y-auto">
-        <div>
-          <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-amber-300 font-bold mb-1">
-            <span>🐪 Positions</span>
+      <!-- ALWAYS-VISIBLE SCOREBOARD (left edge: Player Coin Leaderboard only) -->
+      <div id="hud-scoreboard" class="absolute top-2 left-0 w-48 sm:w-56 desert-panel rounded-2xl p-2.5 pointer-events-auto flex flex-col gap-1.5 max-h-[60vh] overflow-visible">
+        <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-amber-300 font-bold">
+          <span>🏆 Scoreboard</span>
+          <div class="flex items-center gap-1.5">
+            <span>💰</span>
             <button id="toggle-scoreboard-compact" type="button" title="Collapse/Expand Scoreboard" class="text-[10px] px-1 rounded bg-stone-800/80 text-amber-200/80 sm:hidden">▾</button>
           </div>
-          <div id="scoreboard-camels" class="space-y-1 text-[11px]"></div>
         </div>
-        <div id="scoreboard-players-wrap" class="pt-1.5 border-t border-amber-500/20">
-          <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-amber-300 font-bold mb-1">
-            <span>🏆 Scoreboard</span>
-            <span>💰</span>
-          </div>
+        <div id="scoreboard-players-wrap">
           <div id="scoreboard-players" class="space-y-1 text-[11px]"></div>
         </div>
       </div>
@@ -348,9 +358,9 @@
       </div>
     </div>
 
-    <!-- Compact corner event inspector (does not block the center board) -->
+    <!-- Compact corner event inspector (collapsed by default so the 3D table is 100% visible!) -->
     <div class="relative flex-1 pointer-events-none">
-      <div id="replay-info-card" class="absolute top-2 right-0 w-72 max-h-60 desert-panel rounded-2xl p-3 pointer-events-auto overflow-y-auto">
+      <div id="replay-info-card" class="hidden absolute top-2 right-0 w-64 sm:w-72 max-h-60 desert-panel rounded-2xl p-3 pointer-events-auto overflow-y-auto">
         <div class="flex items-center justify-between mb-1.5">
           <span id="replay-event-type" class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 font-mono text-[10px]">TABLE_OPENED</span>
           <span id="replay-checkpoints-badge" class="text-[10px] text-amber-200/60"></span>

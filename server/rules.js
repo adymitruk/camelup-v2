@@ -48,6 +48,8 @@ function createState() {
     leg: 1,
     currentPlayerIdx: 0,
     stacks: Array.from({ length: 16 }, () => []),
+    finishRunoff: [[], [], []], // Spaces 17, 18, 19 past the finish line
+    crazyRunoff: [[], [], []],  // Reverse runoff past Space 1 for crazy camels
     pyramidDice: [...RACING_IDS, 'crazy'],
     pyramidTicketsLeft: 5,
     rolledCount: 0,
@@ -94,25 +96,36 @@ function resetLegFields(state) {
   state.players.forEach((p) => { p.legBets = []; p.pyramidTickets = 0; });
 }
 
-function getStandings(stacks) {
+function getStandings(stacks, finishRunoff = null, crazyRunoff = null) {
   const order = [];
+  if (Array.isArray(finishRunoff)) {
+    for (let f = finishRunoff.length - 1; f >= 0; f--) {
+      const stack = finishRunoff[f] || [];
+      for (let h = stack.length - 1; h >= 0; h--) {
+        if (RACING_IDS.includes(stack[h])) order.push({ id: stack[h], space: 17 + f });
+      }
+    }
+  }
   for (let s = 15; s >= 0; s--) {
-    const stack = stacks[s] || [];
+    const stack = (stacks && stacks[s]) || [];
     for (let h = stack.length - 1; h >= 0; h--) {
       if (RACING_IDS.includes(stack[h])) order.push({ id: stack[h], space: s + 1 });
+    }
+  }
+  if (Array.isArray(crazyRunoff)) {
+    for (let c = 0; c < crazyRunoff.length; c++) {
+      const stack = crazyRunoff[c] || [];
+      for (let h = stack.length - 1; h >= 0; h--) {
+        if (RACING_IDS.includes(stack[h])) order.push({ id: stack[h], space: -c });
+      }
     }
   }
   return order;
 }
 
-function leadingRacingCamel(stacks) {
-  for (let space = 15; space >= 0; space--) {
-    const stack = stacks[space] || [];
-    for (let h = stack.length - 1; h >= 0; h--) {
-      if (RACING_IDS.includes(stack[h])) return stack[h];
-    }
-  }
-  return null;
+function leadingRacingCamel(stacks, finishRunoff = null, crazyRunoff = null) {
+  const list = getStandings(stacks, finishRunoff, crazyRunoff);
+  return list.length ? list[0].id : null;
 }
 
 function topRacingInGroup(group) {
@@ -128,7 +141,7 @@ function topRacingInGroup(group) {
 function finishRace(state, winnerId) {
   state.raceFinished = true;
   const candidate = winnerId && RACING_IDS.includes(winnerId) ? winnerId : null;
-  state.winnerCamelId = candidate || leadingRacingCamel(state.stacks);
+  state.winnerCamelId = candidate || leadingRacingCamel(state.stacks, state.finishRunoff, state.crazyRunoff);
 }
 
 function findCamel(stacks, camelId) {
@@ -342,6 +355,8 @@ function apply(prevState, event) {
       state.stacks = (p.initialStacks && p.initialStacks.length === 16)
         ? p.initialStacks.map((arr) => [...arr])
         : Array.from({ length: 16 }, () => []);
+      state.finishRunoff = [[], [], []];
+      state.crazyRunoff = [[], [], []];
       state.overallWinnerBets = [];
       state.overallLoserBets = [];
       state.raceFinished = false;
@@ -414,7 +429,7 @@ function apply(prevState, event) {
         let finalSpace = dest;
 
         const stepTo = (target) => {
-          const clamped = Math.max(0, Math.min(15, target));
+          const clamped = Math.max(-3, Math.min(18, target));
           let cur = waypoints[waypoints.length - 1];
           const stepDir = clamped >= cur ? 1 : -1;
           while (cur !== clamped) {
@@ -426,21 +441,34 @@ function apply(prevState, event) {
         const place = (space, onTop) => {
           finalSpace = space;
           landUnder = !onTop;
-          if (onTop) state.stacks[space].push(...moving);
-          else state.stacks[space].unshift(...moving);
+          if (!Array.isArray(state.finishRunoff)) state.finishRunoff = [[], [], []];
+          if (!Array.isArray(state.crazyRunoff)) state.crazyRunoff = [[], [], []];
+          if (space >= 16) {
+            const slot = Math.min(2, space - 16);
+            state.finishRunoff[slot].push(...moving);
+          } else if (space < 0) {
+            const slot = Math.min(2, -1 - space);
+            state.crazyRunoff[slot].push(...moving);
+          } else if (onTop) {
+            state.stacks[space].push(...moving);
+          } else {
+            state.stacks[space].unshift(...moving);
+          }
         };
 
         if (!p.isCrazy && dest >= 16) {
-          stepTo(15);
-          place(15, true);
+          const over = Math.min(18, dest);
+          stepTo(over);
+          place(over, true);
           finishRace(state, topRacingInGroup(moving));
-          log(state, `🏁 ${camel(state.winnerCamelId).name} crosses the finish line!`);
+          log(state, `🏁 ${camel(state.winnerCamelId).name} bursts through the finish line!`);
           ended = true;
         } else if (p.isCrazy && dest < 0) {
-          stepTo(0);
-          place(0, false);
+          const under = Math.max(-3, dest);
+          stepTo(under);
+          place(under, true);
           finishRace(state);
-          log(state, `🏁 ${camel(p.camelId).name} ran past Space 1 — ${camel(state.winnerCamelId).name} wins the race!`);
+          log(state, `🏁 ${camel(p.camelId).name} crossed past Space 1 — ${camel(state.winnerCamelId).name} wins the race!`);
           ended = true;
         } else {
           stepTo(dest);
@@ -458,14 +486,18 @@ function apply(prevState, event) {
               log(state, `🌴 Oasis (+1): ${owner ? owner.name : 'owner'} +1💰, stack surges forward!`);
               const next = dest + dir;
               if (!p.isCrazy && next >= 16) {
-                place(15, true);
+                const over = Math.min(18, next);
+                stepTo(over);
+                place(over, true);
                 finishRace(state, topRacingInGroup(moving));
-                log(state, `🏁 ${camel(state.winnerCamelId).name} crosses the finish line!`);
+                log(state, `🏁 ${camel(state.winnerCamelId).name} bursts through the finish line!`);
                 ended = true;
               } else if (p.isCrazy && next < 0) {
-                place(0, false);
+                const under = Math.max(-3, next);
+                stepTo(under);
+                place(under, true);
                 finishRace(state);
-                log(state, `🏁 Crazy camel pushed past Space 1 — ${camel(state.winnerCamelId).name} wins!`);
+                log(state, `🏁 Crazy camel surged past Space 1 — ${camel(state.winnerCamelId).name} wins!`);
                 ended = true;
               } else {
                 waypoints.push(next);
@@ -476,16 +508,18 @@ function apply(prevState, event) {
               log(state, `🔥 Mirage (−1): ${owner ? owner.name : 'owner'} +1💰, stack slips back underneath!`);
               const back = dest - dir;
               if (back < 0) {
-                waypoints.push(0);
-                place(0, false);
+                const under = Math.max(-3, back);
+                stepTo(under);
+                place(under, true);
                 finishRace(state);
                 log(state, `🏁 Camel pushed past Space 1 — ${camel(state.winnerCamelId).name} wins!`);
                 ended = true;
               } else if (back > 15) {
-                waypoints.push(15);
-                place(15, true);
+                const over = Math.min(18, back);
+                stepTo(over);
+                place(over, true);
                 finishRace(state, topRacingInGroup(moving));
-                log(state, `🏁 ${camel(state.winnerCamelId).name} crosses the finish line!`);
+                log(state, `🏁 ${camel(state.winnerCamelId).name} bursts through the finish line!`);
                 ended = true;
               } else {
                 waypoints.push(back);
@@ -612,6 +646,8 @@ function apply(prevState, event) {
       state.leg = 1;
       state.currentPlayerIdx = 0;
       state.stacks = Array.from({ length: 16 }, () => []);
+      state.finishRunoff = [[], [], []];
+      state.crazyRunoff = [[], [], []];
       state.rolledDiceHistory = [];
       resetLegFields(state);
       log(state, 'Table reopened for a new round.');
@@ -634,11 +670,12 @@ function project(events) {
 /* ------------------------------------------------------------------ */
 
 function legScoring(state, legNumber, endedBy) {
-  const standings = getStandings(state.stacks);
+  const standings = getStandings(state.stacks, state.finishRunoff, state.crazyRunoff);
   const rankOf = {};
   standings.forEach((s, i) => { rankOf[s.id] = i + 1; });
 
   const payouts = [];
+  const breakdown = [];
   const lines = [];
   lines.push(`🏁 Leg ${legNumber}: 1st ${camel(standings[0] ? standings[0].id : 'blue').name} · 2nd ${camel(standings[1] ? standings[1].id : 'green').name}`);
 
@@ -646,21 +683,47 @@ function legScoring(state, legNumber, endedBy) {
     const tickets = pl.pyramidTickets || 0;
     let delta = tickets;
     const detail = tickets ? [`${tickets} ticket${tickets === 1 ? '' : 's'} +${tickets}`] : [];
+    const items = [];
+    if (tickets > 0) {
+      items.push({ kind: 'ticket', count: tickets, delta: tickets, label: `+${tickets}💰` });
+    }
     pl.legBets.forEach((bet) => {
       const rank = rankOf[bet.camelId] || 5;
       const pay = legPayout(rank, bet.value);
       delta += pay;
       detail.push(`${camel(bet.camelId).name} ${pay >= 0 ? '+' : ''}${pay}`);
+      items.push({ kind: 'legBet', camelId: bet.camelId, value: bet.value, delta: pay, label: `${pay >= 0 ? '+' : '−'}${Math.abs(pay)}💰` });
     });
+
+    // Check if this player has a placed Oasis/Mirage tile on the board to return home
+    let desertTile = null;
+    for (const [spKey, tile] of Object.entries(state.desertTiles || {})) {
+      if (tile && tile.playerId === pl.id) {
+        desertTile = { spaceIdx: Number(spKey), type: tile.type };
+        break;
+      }
+    }
+
     if (pl.legBets.length || tickets) {
       payouts.push({ playerId: pl.id, amount: delta });
       lines.push(`${pl.name}: ${delta >= 0 ? '+' : ''}${delta}💰 (${detail.join(', ')})`);
+    }
+    if (items.length || desertTile) {
+      breakdown.push({
+        playerId: pl.id,
+        seat: pl.seat != null ? pl.seat : pl.index,
+        name: pl.name,
+        items,
+        desertTile,
+        net: delta
+      });
     }
   });
 
   return {
     order: standings.map((s) => s.id),
     payouts,
+    breakdown,
     lines,
     endedBy
   };
@@ -722,7 +785,7 @@ function overallScoring(state, winner, loser) {
 }
 
 function raceScoring(state) {
-  const standings = getStandings(state.stacks);
+  const standings = getStandings(state.stacks, state.finishRunoff, state.crazyRunoff);
   const winner = state.winnerCamelId || (standings[0] && standings[0].id);
   const loser = standings[standings.length - 1] ? standings[standings.length - 1].id : null;
   const leg = legScoring(state, state.leg, 'finish');

@@ -19,6 +19,8 @@ function mulberry32(a) {
 function assertStacks(state) {
   const seen = [];
   state.stacks.forEach((stack) => stack.forEach((c) => seen.push(c)));
+  (state.finishRunoff || []).forEach((stack) => stack.forEach((c) => seen.push(c)));
+  (state.crazyRunoff || []).forEach((stack) => stack.forEach((c) => seen.push(c)));
   assert.strictEqual(seen.length, 7, `expected 7 camels on the track, found ${seen.length} (${seen.join(',')})`);
   assert.strictEqual(new Set(seen).size, 7, 'a camel was duplicated on the track');
 }
@@ -193,8 +195,33 @@ function startState() {
   const over = rules.apply(crazyEnd, crazyEv);
   assert.strictEqual(over.raceFinished, true, 'a crazy camel below space 1 ends the race');
   assert.strictEqual(over.winnerCamelId, 'green', 'the leading racing camel wins');
-  assert.deepStrictEqual(over.stacks[0], ['black', 'blue'], 'the dragged camels are placed last');
-  console.log('ok — crazy camel finish');
+  assert.deepStrictEqual(over.crazyRunoff[1], ['black', 'blue'], 'the dragged camels cross past space 1 into reverse runoff');
+  assert.strictEqual(rules.getStandings(over.stacks, over.finishRunoff, over.crazyRunoff).slice(-1)[0].id, 'blue', 'dragged blue ranks last');
+
+  /* racing camel crosses THROUGH the finish line into finishRunoff + legScoring emits breakdown */
+  const raceEnd = JSON.parse(JSON.stringify(s));
+  raceEnd.stacks = Array.from({ length: 16 }, () => []);
+  raceEnd.stacks[14] = ['green', 'red']; // Space 15
+  raceEnd.stacks[10] = ['blue', 'yellow', 'purple'];
+  raceEnd.stacks[12] = ['black', 'white'];
+  raceEnd.players[0].pyramidTickets = 2;
+  raceEnd.players[0].legBets = [{ camelId: 'red', value: 5 }];
+  raceEnd.desertTiles = { 6: { playerId: 'p1', type: 'oasis' } };
+  const finEv = {
+    type: 'PYRAMID_SHAKEN',
+    payload: { playerId: 'p1', dieType: 'green', camelId: 'green', steps: 3, isCrazy: false, dieColorHex: 0x16a34a }
+  };
+  const finished = rules.apply(raceEnd, finEv);
+  assert.strictEqual(finished.raceFinished, true, 'crossing finish line ends race');
+  assert.strictEqual(finished.winnerCamelId, 'red', 'top camel in crossing stack wins');
+  assert.deepStrictEqual(finished.finishRunoff[1], ['green', 'red'], 'stack physically crosses through finish line into finishRunoff[1] (space 18)');
+  assert.deepStrictEqual(finished.lastMove.path, [14, 15, 16, 17], 'waypoints carry stack past space 16 through finish arch');
+  const legOut = rules.legScoring(finished, 1, 'finish');
+  assert(Array.isArray(legOut.breakdown) && legOut.breakdown.length >= 1, 'legScoring includes per-player breakdown');
+  const p1b = legOut.breakdown.find((b) => b.playerId === 'p1');
+  assert(p1b && p1b.items.some((it) => it.kind === 'ticket' && it.delta === 3) && p1b.items.some((it) => it.kind === 'legBet' && it.camelId === 'red' && it.delta === 5), 'breakdown lists tickets and leg bets with points');
+  assert(p1b && p1b.desertTile && p1b.desertTile.spaceIdx === 6, 'breakdown includes placed desert tile to return home');
+  console.log('ok — crazy camel & racing finish-line crossing + leg scoring breakdown');
 
   /* grey die: one crazy camel carrying racing camels must be the one that moves */
   const grey = JSON.parse(JSON.stringify(s));
