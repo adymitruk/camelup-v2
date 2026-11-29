@@ -36,6 +36,20 @@ deploy/             run.sh (start/stop/status), nginx prefix installer
   is refused from then on (its cookie is deliberately kept so it cannot rotate to a new sid).
 - **Realtime.** Long polling: `GET /api/poll?since=<seq>` is held until the table's seq moves
   (or 25 s). The client runs one poll at a time; no sockets, no subscription state.
+- **Rules.** Five pyramid tickets per leg; a shake takes one and the leg ends when the last is
+  taken. Tickets pay 1 each at leg scoring (not on the shake). A boo places the moving unit
+  **under** the stack on the space it slips back to. The grey die's face picks black or white,
+  with the rulebook exceptions (the one crazy camel carrying racing camels moves; if the two
+  crazy camels are stacked, the top one moves). A crazy camel going below space 1 — or
+  dragging racing camels off the start — ends the race, and the leading racing camel wins.
+  Each player holds five finish cards and may put several on the same camel. Equal coin totals
+  share the rank and the cup.
+- **Presence.** Every browser posts `/api/heartbeat` every 5 s. A seat is connected if it was
+  seen in the last 15 s; a disconnected player is played by the bot as soon as their turn
+  comes up, and the host crown moves to the next connected human if the host goes missing.
+  Late arrivals (or anyone who missed a seat) join as spectators and watch the same table.
+- **History.** The admin can open a scrubber over the whole event log: every move is projected
+  server-side (`/api/admin/replay?seq=`) and drawn on the board with its payload.
 - **Bots and the turn timer.** After a robot's turn begins, the next request older than
   ~0.9 s performs one bot action. The same clock watches human seats: if a turn sits longer
   than the table's `turnTimeoutSec` (default 30, 0 = off, set in the lobby), the server logs

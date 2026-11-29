@@ -81,6 +81,7 @@ function safeType(type) {
 class Store {
   constructor(root) {
     this.root = root;
+    this.dataDir = root;
     this.tablesDir = path.join(root, 'tables');
     this.indexDir = path.join(root, 'index');
     this.tablesFile = path.join(this.indexDir, 'tables.json');
@@ -124,6 +125,29 @@ class Store {
 
   tableDir(tableId) {
     return path.join(this.tablesDir, tableId);
+  }
+
+  snapshotsDir(tableId) {
+    const dir = path.join(this.tableDir(tableId), 'snapshots');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  indexFile(tableId) {
+    return path.join(this.tableDir(tableId), 'index.json');
+  }
+
+  /* Latest checkpoint at or below `seq` (state.json is the newest one). */
+  latestCheckpoint(tableId, seq) {
+    let best = null;
+    try {
+      for (const name of fs.readdirSync(this.snapshotsDir(tableId))) {
+        const n = parseInt(name, 10);
+        if (!Number.isFinite(n) || n > seq) continue;
+        if (!best || n > best) best = n;
+      }
+    } catch { /* no checkpoints yet */ }
+    return best;
   }
 
   eventsDir(tableId) {
@@ -179,6 +203,7 @@ class Store {
     if (!entry) {
       entry = { state: rules.createState(), seq: 0, hash: '0'.repeat(64), lastTs: 0, events: [] };
       const stateFile = path.join(dir, 'state.json');
+      let restored = false;
       if (fs.existsSync(stateFile)) {
         try {
           const snap = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
@@ -187,28 +212,52 @@ class Store {
             entry.seq = snap.seq || 0;
             entry.hash = snap.hash || entry.hash;
             entry.lastTs = snap.lastTs || 0;
+            restored = true;
           }
-        } catch {
-          entry = { state: rules.createState(), seq: 0, hash: '0'.repeat(64), lastTs: 0, events: [] };
+        } catch { /* fall through to a checkpoint */ }
+      }
+      if (!restored) {
+        // No usable state.json: rebuild from the newest checkpoint instead of
+        // replaying a log that may be years long (or partly pruned).
+        const checkpoint = this.latestCheckpoint(tableId, Number.MAX_SAFE_INTEGER);
+        if (checkpoint) {
+          try {
+            const snap = JSON.parse(fs.readFileSync(path.join(this.snapshotsDir(tableId), String(checkpoint).padStart(SEQ_WIDTH, '0')), 'utf8'));
+            entry.state = snap.state;
+            entry.seq = snap.seq || checkpoint;
+            entry.hash = snap.hash || entry.hash;
+            entry.lastTs = snap.lastTs || 0;
+          } catch { /* start empty */ }
         }
       }
       this.cache.set(tableId, entry);
     }
 
-    // The directory listing is the index: apply anything with a higher seq.
+    // Apply the tail. Files are named by seq, so a gap means the log was pruned
+    // or damaged: apply what is contiguous and mark the projection as partial.
+    let expected = entry.seq + 1;
     for (const file of this.eventFiles(tableId, entry.seq)) {
       let rec;
       try { rec = JSON.parse(fs.readFileSync(path.join(this.eventsDir(tableId), file.name), 'utf8')); }
       catch { continue; }
       if (!rec || !rec.event || rec.seq <= entry.seq) continue;
+      if (rec.seq !== expected) {
+        entry.gapped = true;
+        console.warn(`[store] ${tableId}: missing events ${expected}..${rec.seq - 1}; projection continues from the snapshot.`);
+        break;
+      }
       entry.state = rules.apply(entry.state, { type: rec.event.type, payload: rec.event.payload });
       entry.seq = rec.seq;
       entry.hash = rec.hash;
       entry.lastTs = rec.ts;
       entry.events.push(rec);
+      expected = rec.seq + 1;
     }
 
-    return { state: entry.state, seq: entry.seq, hash: entry.hash, lastTs: entry.lastTs };
+    return {
+      state: entry.state, seq: entry.seq, hash: entry.hash, lastTs: entry.lastTs,
+      gapped: !!entry.gapped
+    };
   }
 
   state(tableId) {
@@ -221,6 +270,28 @@ class Store {
     if (!t) return null;
     const row = this.tables()[tableId] || {};
     return { ...row, tableId, phase: t.state.phase, seq: t.seq, state: t.state };
+  }
+
+  writeIndex(tableId, patch = {}) {
+    const file = this.indexFile(tableId);
+    let index = {};
+    try { index = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first write */ }
+    const merged = { ...index, ...patch, updatedAt: Date.now() };
+    try { atomicJson(file, merged); } catch { /* the index is a hint, never the truth */ }
+    return merged;
+  }
+
+  readIndex(tableId) {
+    try { return JSON.parse(fs.readFileSync(this.indexFile(tableId), 'utf8')); } catch { return null; }
+  }
+
+  /* One audit stream that table pruning must never touch. */
+  audit(type, data = {}) {
+    try {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      fs.appendFileSync(path.join(this.dataDir, 'audit.log'),
+        JSON.stringify({ ts: new Date().toISOString(), type, ...data }) + '\n');
+    } catch (err) { console.warn('[audit]', err.message); }
   }
 
   readEvents(tableId, since = 0) {
@@ -263,6 +334,21 @@ class Store {
       fs.closeSync(dfd);
 
       const nextState = rules.apply(d.state, { type, payload });
+      if (seq % 100 === 0) {
+        const snapshots = this.snapshotsDir(tableId);
+        atomicJson(path.join(snapshots, String(seq).padStart(6, '0')), {
+          seq, hash, lastTs: ts, state: nextState
+        });
+      }
+      const previousIndex = this.readIndex(tableId) || {};
+      this.writeIndex(tableId, {
+        lastSeq: seq,
+        firstSeq: previousIndex.firstSeq || (previousIndex.lastSeq ? previousIndex.lastSeq + 1 : 1),
+        checkpoints: seq % 100 === 0
+          ? [...(previousIndex.checkpoints || []), seq].slice(-50)
+          : (previousIndex.checkpoints || [])
+      });
+
       atomicJson(path.join(dir, 'state.json'), {
         tableId, seq, hash, lastTs: ts, updatedAt: ts, state: nextState
       });

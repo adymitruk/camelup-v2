@@ -54,6 +54,8 @@
       const RACING_IDS = ['blue', 'green', 'yellow', 'purple', 'red'];
       const camelOf = (id) => CAMELS.find((c) => c.id === id) || CAMELS[0];
       const SEAT_ICONS = ['🧭', '🦅', '🐍', '⚱️', '👑', '🏺', '🔥', '🌙'];
+      const PLAYER_COLORS = ['#f59e0b', '#38bdf8', '#a78bfa', '#34d399', '#f472b6', '#fbbf24'];
+      const playerColor = (idx) => PLAYER_COLORS[idx % PLAYER_COLORS.length];
 
 /*__SOUNDFX__*/
 
@@ -73,6 +75,9 @@
         lastHistory: 0,
         sceneReady: false,
         finishedShown: false,
+        lastMoveId: 0,
+        cardCounts: null,
+        replay: null
       };
 
       async function api(path, { method = 'GET', body } = {}) {
@@ -195,6 +200,22 @@
 
         const joinable = house.phase === 'lobby';
         $('join-btn').disabled = !joinable || free === 0;
+        const watch = $('watch-btn');
+        if (watch) {
+          const canWatch = house.phase !== 'lobby';
+          watch.classList.toggle('hidden', !canWatch);
+          watch.disabled = false;
+          watch.onclick = async () => {
+            try {
+              const view = await api('api/join', { method: 'POST', body: { name: 'Spectator', spectate: true } });
+              startHeartbeat();
+              enterTable(view);
+            } catch (err) {
+              $('join-error').textContent = err.message;
+              $('join-error').classList.remove('hidden');
+            }
+          };
+        }
         if (house.phase === 'playing') {
           $('join-error').textContent = 'The race is running — ask the host to open a new round.';
           $('join-error').classList.remove('hidden');
@@ -216,12 +237,21 @@
         $('join-btn').disabled = true;
         try {
           const view = await api('api/join', { method: 'POST', body: { name, seat: State.chosenSeat } });
+          startHeartbeat();
           enterTable(view);
         } catch (err) {
           $('join-error').textContent = err.message;
           $('join-error').classList.remove('hidden');
           $('join-btn').disabled = false;
         }
+      }
+
+      function startHeartbeat() {
+        if (State.heartbeat) return;
+        State.heartbeat = setInterval(() => {
+          if (!State.view) return;
+          api('api/heartbeat', { method: 'POST' }).catch(() => {});
+        }, 5000);
       }
 
       function enterTable(view) {
@@ -290,6 +320,7 @@
 
       function render(view) {
         State.view = view;
+        if (State.replay && State.replay.active) return;
         const st = view.state;
         if (st.phase === 'lobby') {
           showLobby(view);
@@ -421,9 +452,16 @@
       }
 
       function syncScene(st) {
+        if (State.replay && State.replay.active) return;
         const first = !State.sceneReady;
         Scene3D.syncCamels(st.stacks, first);
+        Scene3D.syncTickets(st.pyramidTicketsLeft === undefined ? 5 : st.pyramidTicketsLeft);
         Scene3D.syncDesertTiles(st.desertTiles);
+        if (!first && st.lastMove && st.lastMove.id > State.lastMoveId) {
+          Scene3D.playPath(st.lastMove.camelId, st.lastMove.path || []);
+        }
+        if (st.lastMove) State.lastMoveId = st.lastMove.id;
+        if (first) State.lastMoveId = st.lastMove ? st.lastMove.id : 0;
         const hist = st.rolledDiceHistory || [];
         Scene3D.syncRolledDice(hist);
         if (!first && hist.length > State.lastHistory && st.leg === State.lastLeg) {
@@ -436,7 +474,7 @@
 
       function renderHud(st, view) {
         $('hud-leg-num').textContent = st.leg;
-        $('hud-dice-left').textContent = Math.max(0, 5 - st.rolledCount);
+        $('hud-dice-left').textContent = st.pyramidTicketsLeft === undefined ? 5 : st.pyramidTicketsLeft;
 
         const pills = $('hud-dice-pills');
         pills.innerHTML = '';
@@ -449,6 +487,35 @@
           pills.appendChild(dot);
         });
 
+        const rail = $('hud-player-rail');
+        if (rail) {
+          rail.innerHTML = '';
+          const presence = (view.players || []);
+          st.players.forEach((p, idx) => {
+            const colour = playerColor(idx);
+            const live = presence.find((x) => x.id === p.id);
+            const connected = p.isAI ? true : (live ? live.connected !== false : true);
+            const bets = (p.legBets || []).map((b) => `<span class="px-1 rounded" style="background:${camelOf(b.camelId).css}33;color:${camelOf(b.camelId).css}">${camelOf(b.camelId).name[0]}${b.value}</span>`).join('');
+            const row = document.createElement('div');
+            row.id = `rail-${idx}`;
+            row.className = `rounded-xl px-2 py-1.5 bg-black/30 border-l-2 ${idx === st.currentPlayerIdx && st.phase === 'playing' ? 'border-amber-300' : 'border-transparent'}`;
+            row.style.borderLeftColor = colour;
+            row.innerHTML = `<div class="flex items-center justify-between gap-1">
+                <span class="flex items-center gap-1 min-w-0">
+                  <span class="w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+                  <span class="text-[11px] font-semibold truncate" style="color:${colour}">${esc(p.name)}${p.isAI ? ' 🤖' : ''}</span>
+                </span>
+                <span class="text-[11px] font-mono text-amber-200">${p.coins}💰</span>
+              </div>
+              <div class="flex items-center justify-between text-[10px] text-amber-200/70 mt-0.5">
+                <span>🎟 ${p.pyramidTickets || 0}</span>
+                <span>🃏 ${p.raceCardsLeft === undefined ? 5 : p.raceCardsLeft}</span>
+              </div>
+              <div class="flex flex-wrap gap-1 mt-1 text-[9px] font-mono">${bets}</div>`;
+            rail.appendChild(row);
+          });
+        }
+
         const strip = $('hud-players-strip');
         strip.innerHTML = '';
         st.players.forEach((p, idx) => {
@@ -459,8 +526,13 @@
             isCurr ? 'bg-amber-500/25 border-amber-400 text-amber-100 active-turn-glow'
                    : 'bg-black/30 border-amber-500/15 text-amber-200/75'
           }`;
-          card.innerHTML = `<span class="font-semibold">${esc(p.name)}${p.isAI ? ' 🤖' : ''}${isMe ? ' •' : ''}</span>
-            <span class="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-amber-300">${p.coins}💰</span>`;
+          const presence = (view.players || []).find((x) => x.id === p.id);
+          const connected = p.isAI ? true : (presence ? presence.connected !== false : true);
+          card.innerHTML = `<span class="w-2 h-2 rounded-full" style="background:${playerColor(idx)}"></span>
+            <span class="font-semibold">${esc(p.name)}${p.isAI ? ' 🤖' : ''}${isMe ? ' •' : ''}</span>
+            <span class="w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-rose-400'}"></span>
+            <span class="px-1.5 py-0.5 rounded-md bg-black/40 font-mono text-amber-300">${p.coins}💰</span>
+            <span class="text-[10px] text-amber-200/60">🎟${p.pyramidTickets || 0}</span>`;
           strip.appendChild(card);
         });
 
@@ -497,7 +569,10 @@
         const cur = st.players[st.currentPlayerIdx];
         const banner = $('turn-banner-text');
         const dot = $('turn-indicator-dot');
-        if (st.phase === 'finished') {
+        if (view.you && view.you.spectating) {
+          banner.textContent = `👁️ Spectating — ${cur ? `${cur.name} is choosing…` : 'waiting'}`;
+          dot.className = 'w-2 h-2 rounded-full bg-sky-400';
+        } else if (st.phase === 'finished') {
           banner.textContent = 'Race over — final standings';
           dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
         } else if (cur) {
@@ -508,6 +583,48 @@
             : `${cur.name}${cur.isAI ? ' 🤖' : ''} is choosing…`;
           dot.className = `w-2 h-2 rounded-full ${mine ? 'bg-amber-400' : 'bg-amber-400/40'}`;
         }
+
+        detectCards(st);
+      }
+
+      /* A betting card physically travels from the table to the player's area. */
+      function flyCard(idx, label, colour) {
+        const rail = document.getElementById(`rail-${idx}`);
+        const target = rail ? rail.getBoundingClientRect()
+          : { left: window.innerWidth / 2 - 60, top: 90, width: 120, height: 36 };
+        const el = document.createElement('div');
+        el.textContent = label;
+        el.style.cssText = `position:fixed;z-index:90;left:50%;top:52%;transform:translate(-50%,-50%);` +
+          `padding:6px 10px;border-radius:10px;font-size:11px;font-weight:800;color:#1c130a;background:${colour};` +
+          `box-shadow:0 10px 26px rgba(0,0,0,.55);pointer-events:none;transition:all .55s cubic-bezier(.2,.7,.3,1)`;
+        document.body.appendChild(el);
+        requestAnimationFrame(() => {
+          el.style.left = `${target.left + target.width / 2}px`;
+          el.style.top = `${target.top + target.height / 2}px`;
+          el.style.transform = 'translate(-50%,-50%) scale(.3)';
+          el.style.opacity = '0.1';
+        });
+        setTimeout(() => el.remove(), 720);
+      }
+
+      function detectCards(st) {
+        if (!State.cardCounts) {
+          State.cardCounts = {};
+          st.players.forEach((p) => { State.cardCounts[p.id] = { bets: (p.legBets || []).length, cards: p.raceCardsLeft }; });
+          return;
+        }
+        st.players.forEach((p, idx) => {
+          const prev = State.cardCounts[p.id] || { bets: 0, cards: 5 };
+          if ((p.legBets || []).length > prev.bets) {
+            const bet = p.legBets[p.legBets.length - 1];
+            flyCard(idx, `${camelOf(bet.camelId).name} ${bet.value}💰`, camelOf(bet.camelId).css);
+          }
+          if ((p.raceCardsLeft === undefined ? 5 : p.raceCardsLeft) < (prev.cards === undefined ? 5 : prev.cards)) {
+            flyCard(idx, '🏆 finish card', '#fbbf24');
+          }
+          State.cards = null;
+          State.cardCounts[p.id] = { bets: (p.legBets || []).length, cards: p.raceCardsLeft };
+        });
       }
 
       function standings(st) {
@@ -636,7 +753,7 @@
         const me = myPlayer(st);
         if (!me) return;
         openActionModal('🏆 Secret overall bet', (body, close) => {
-          if (!me.availableRaceCards.length) {
+          if (!(me.raceCardsLeft > 0)) {
             body.innerHTML = '<p class="text-xs text-rose-300">You have used all five of your cards.</p>';
             return;
           }
@@ -659,9 +776,14 @@
             bWin.className = 'py-2 rounded-xl text-xs font-bold bg-stone-800 text-amber-200 border border-amber-400/30';
           };
 
+          const hint = document.createElement('p');
+          hint.className = 'text-[11px] text-amber-200/60';
+          hint.textContent = `${me.raceCardsLeft} of 5 finish cards left — you may put more than one on the same camel.`;
+          body.appendChild(hint);
+
           const list = document.createElement('div');
           list.className = 'grid grid-cols-1 gap-2 pt-1';
-          me.availableRaceCards.forEach((id) => {
+          RACING_IDS.forEach((id) => {
             const def = camelOf(id);
             const b = document.createElement('button');
             b.type = 'button';
@@ -701,10 +823,12 @@
         if (st.phase === 'finished') {
           if (State.finishedShown) return;
           State.finishedShown = true;
-          const rows = (st.finalStandings || []).map((p, i) => `#${i + 1} ${p.name}${p.isAI ? ' 🤖' : ''} — ${p.coins}💰`);
+          const rows = (st.finalStandings || []).map((p, i) => `#${p.rank || i + 1} ${p.name}${p.isAI ? ' 🤖' : ''} — ${p.coins}💰`);
           const lines = [...(st.lastOutcomeLines || []), '—', ...rows];
           const isHost = State.view.you.isHost;
-          showSummary('🏆', `${st.finalStandings && st.finalStandings[0] ? st.finalStandings[0].name : 'Winner'} wins the cup!`,
+          const winners = (st.finalStandings || []).filter((p) => (p.rank || 1) === 1).map((p) => p.name);
+          const title = winners.length > 1 ? `${winners.join(' & ')} share the cup!` : `${winners[0] || 'Winner'} wins the cup!`;
+          showSummary('🏆', title,
             'Final standings', lines,
             isHost ? 'Open the table for a new round' : 'Waiting for the host…',
             isHost ? async () => {
@@ -724,6 +848,49 @@
             if (modal && !modal.classList.contains('hidden') && $('summary-title').textContent === title) hideSummary();
           }, 8000);
         }
+      }
+
+      /* ---------------- history scrubber (admin) ---------------- */
+
+      async function loadReplay(seq) {
+        if (!State.view) return;
+        try {
+          const d = await api(`api/admin/replay?seq=${encodeURIComponent(seq)}`);
+          State.replay.seq = d.seq;
+          State.replay.last = d.lastSeq;
+          $('replay-counter').textContent = `${d.seq} / ${d.lastSeq}`;
+          $('replay-slider').max = String(d.lastSeq);
+          $('replay-slider').value = String(d.seq);
+          $('replay-meta').textContent = `leg ${d.state.leg} · move ${d.seq} / ${d.lastSeq}`;
+          $('replay-event-type').textContent = d.event ? d.event.type : 'GAME_STARTED';
+          $('replay-event-payload').textContent = d.event ? JSON.stringify(d.event.payload, null, 2) : '';
+          $('replay-standings').innerHTML = (d.state.players || []).map((p, i) => {
+            return `<div class="flex justify-between"><span style="color:${playerColor(i)}">${esc(p.name)}</span>` +
+              `<span class="font-mono">${p.coins}💰 · 🎟${p.pyramidTickets || 0} · 🃏${p.raceCardsLeft === undefined ? 5 : p.raceCardsLeft}</span></div>`;
+          }).join('');
+          Scene3D.syncCamels(d.state.stacks, true);
+          Scene3D.syncTickets(d.state.pyramidTicketsLeft === undefined ? 5 : d.state.pyramidTicketsLeft);
+          Scene3D.syncDesertTiles(d.state.desertTiles || {});
+          Scene3D.syncRolledDice(d.state.rolledDiceHistory || []);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
+
+      async function openReplay() {
+        if (!State.view) return;
+        State.replay = { active: true, seq: State.view.seq, last: State.view.seq };
+        $('replay-modal').classList.remove('hidden');
+        $('replay-modal').classList.add('flex');
+        await loadReplay(State.view.seq);
+      }
+
+      function closeReplay() {
+        $('replay-modal').classList.add('hidden');
+        $('replay-modal').classList.remove('flex');
+        State.replay = null;
+        State.sceneReady = false;          // force a full resync of the live board
+        if (State.view) { syncScene(State.view.state); renderHud(State.view.state, State.view); }
       }
 
       /* ---------------- admin ---------------- */
@@ -926,6 +1093,16 @@
         $('open-admin-from-gate').addEventListener('click', openAdmin);
         $('btn-hud-admin').addEventListener('click', openAdmin);
         $('close-admin-btn').addEventListener('click', closeAdmin);
+
+        const replayBind = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', fn); };
+        replayBind('open-replay-btn', openReplay);
+        replayBind('close-replay-btn', closeReplay);
+        replayBind('replay-first-btn', () => State.replay && loadReplay(0));
+        replayBind('replay-prev-btn', () => State.replay && loadReplay(Math.max(0, State.replay.seq - 1)));
+        replayBind('replay-next-btn', () => State.replay && loadReplay(Math.min(State.replay.last, State.replay.seq + 1)));
+        replayBind('replay-last-btn', () => State.replay && loadReplay(State.replay.last));
+        const slider = $('replay-slider');
+        if (slider) slider.addEventListener('input', (e) => State.replay && loadReplay(Number(e.target.value)));
         $('admin-pin-submit').addEventListener('click', submitAdminLogin);
         $('admin-password-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitAdminLogin(); });
         $('admin-setup-btn').addEventListener('click', submitSetup);

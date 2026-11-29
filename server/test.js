@@ -65,7 +65,7 @@ function startState() {
     state.players.forEach((p) => assert(p.coins >= 0, `${p.name} went below 0 coins`));
     assertStacks(state);
 
-    if (state.raceFinished || state.rolledCount >= 5) {
+    if (state.raceFinished || state.pyramidTicketsLeft <= 0) {
       const leg = rules.legScoring(state, state.leg, state.raceFinished ? 'finish' : 'dice');
       const legEv = {
         type: 'LEG_SCORED',
@@ -131,10 +131,59 @@ function startState() {
 
   const ev = rules.actionToEvent(s, { type: 'SHAKE' }, 'p1', mulberry32(7));
   s = rules.apply(s, ev);
-  assert.strictEqual(s.players[0].coins, 4, 'shaking the pyramid pays 1 coin');
+  assert.strictEqual(s.players[0].coins, 3, 'shaking takes a ticket, it does not pay yet');
+  assert.strictEqual(s.players[0].pyramidTickets, 1, 'the ticket is held until the leg is scored');
   assert.strictEqual(s.rolledCount, 1, 'shaking rolls one die');
+  assert.strictEqual(s.pyramidTicketsLeft, 4, 'a shake takes one of the five tickets');
+  assert.strictEqual(s.players[0].pyramidTickets, 1, 'the ticket belongs to the shaker');
   assert.strictEqual(s.pyramidDice.length, 5, 'one die leaves the pyramid');
-  console.log('ok — validation guards and pyramid payout');
+  console.log('ok — validation guards and pyramid tickets');
+
+  /* boo puts the moving unit under the stack already on the space */
+  const booState = JSON.parse(JSON.stringify(s));
+  booState.currentPlayerIdx = 0;
+  booState.desertTiles = { 4: { playerId: 'p1', type: 'mirage' } };
+  booState.stacks = Array.from({ length: 16 }, () => []);
+  booState.stacks[2] = ['blue'];
+  booState.stacks[3] = ['green'];
+  const booEv = {
+    type: 'PYRAMID_SHAKEN',
+    payload: { playerId: 'p1', dieType: 'blue', camelId: 'blue', steps: 2, isCrazy: false, dieColorHex: 0x2563eb }
+  };
+  const boo = rules.apply(booState, booEv);
+  assert.deepStrictEqual(boo.stacks[3], ['blue', 'green'], 'boo lands the unit UNDER the camel already there');
+
+  assert.deepStrictEqual(boo.lastMove.path, [2, 4, 3], 'the animation path records the mirage round trip');
+  console.log('ok — boo places the unit underneath the stack, path remembers the detour');
+
+  /* a crazy camel off the start ends the race with the leading racer as winner */
+  const crazyEnd = JSON.parse(JSON.stringify(s));
+  crazyEnd.stacks = Array.from({ length: 16 }, () => []);
+  crazyEnd.stacks[1] = ['black', 'blue'];
+  crazyEnd.stacks[9] = ['green'];
+  crazyEnd.raceFinished = false;
+  const crazyEv = {
+    type: 'PYRAMID_SHAKEN',
+    payload: { playerId: 'p1', dieType: 'crazy', camelId: 'black', steps: 3, isCrazy: true, dieColorHex: 0x1f2937, rolledCrazy: 'black' }
+  };
+  const over = rules.apply(crazyEnd, crazyEv);
+  assert.strictEqual(over.raceFinished, true, 'a crazy camel below space 1 ends the race');
+  assert.strictEqual(over.winnerCamelId, 'green', 'the leading racing camel wins');
+  assert.deepStrictEqual(over.stacks[0], ['black', 'blue'], 'the dragged camels are placed last');
+  console.log('ok — crazy camel finish');
+
+  /* grey die: one crazy camel carrying racing camels must be the one that moves */
+  const grey = JSON.parse(JSON.stringify(s));
+  grey.stacks = Array.from({ length: 16 }, () => []);
+  grey.stacks[5] = ['black', 'blue'];
+  grey.stacks[9] = ['white'];
+  assert.strictEqual(rules.greyDieTarget(grey, 'white'), 'black', 'the carrier is moved regardless of the face');
+
+  const grey2 = JSON.parse(JSON.stringify(s));
+  grey2.stacks = Array.from({ length: 16 }, () => []);
+  grey2.stacks[5] = ['white', 'black'];
+  assert.strictEqual(rules.greyDieTarget(grey2, 'white'), 'black', 'stacked crazy camels: the top one moves');
+  console.log('ok — grey die exceptions');
 }
 
 /* ---------------- 3. store: snapshot + tail, no full replay ---------------- */
