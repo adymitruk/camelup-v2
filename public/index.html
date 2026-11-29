@@ -90,7 +90,7 @@
           <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">Pick your character</span>
           <span id="seat-availability" class="text-[11px] text-amber-200/60"></span>
         </div>
-        <div class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1.5">Choose your character</div>
+        <div id="seat-grid-label" class="text-[10px] uppercase tracking-wider text-amber-300/70 mb-1.5">Choose your character</div>
         <div id="seat-grid" class="grid grid-cols-2 gap-2 mb-4"></div>
 
         <button id="watch-btn" type="button" class="w-full mt-2 py-2.5 rounded-xl font-semibold text-xs text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 hidden">
@@ -137,11 +137,13 @@
         </div>
 
         <div class="pt-3 border-t border-amber-500/15">
-          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Share this page</label>
+          <label class="block text-[11px] uppercase tracking-wider text-amber-300/80 mb-1">Share this invitation link</label>
           <div class="flex gap-2">
             <input id="lobby-invite-link" type="text" readonly class="flex-1 px-3 py-2 rounded-xl bg-stone-950 border border-amber-500/30 text-[11px] font-mono text-amber-200/80" />
             <button id="copy-invite-btn" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-semibold border border-amber-400/30">Copy</button>
+            <button id="rotate-invite-btn" type="button" title="Invalidate the old link and issue a new one" class="px-3 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-200 text-xs font-semibold border border-amber-500/20">↻</button>
           </div>
+          <p class="text-[10px] text-amber-200/50 mt-1">The token in the link is the invitation. Rotate it to revoke every link you have shared.</p>
         </div>
       </div>
     </div>
@@ -235,7 +237,7 @@
           <h4 class="text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">How it works</h4>
           <ul class="text-[11px] text-amber-200/70 space-y-1 list-disc list-inside">
             <li>Create the game here, add human seats and robots in the lobby, then start.</li>
-            <li>The address of this page is the link you share — no token, no separate URL.</li>
+            <li>Create a game, then copy the invitation link from the lobby — it carries the table token.</li>
             <li>Friends open it, type a name and take one of the open human seats.</li>
           </ul>
         </div>
@@ -1181,6 +1183,7 @@
         lastHistory: 0,
         sceneReady: false,
         finishedShown: false,
+        inviteToken: new URLSearchParams(location.search).get('t') || '',
         createSeats: 4,
         createRobots: 1,
         lastMoveId: 0,
@@ -1208,8 +1211,13 @@
         if (dot) dot.className = `w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'} animate-pulse`;
       }
 
+      function shareToken() {
+        return (State.view && State.view.shareToken) || State.inviteToken || '';
+      }
+
       function inviteLink() {
-        return `${location.origin}${location.pathname}`;
+        const token = shareToken();
+        return `${location.origin}${location.pathname}${token ? `?t=${encodeURIComponent(token)}` : ''}`;
       }
 
       function myPlayer(st) {
@@ -1274,6 +1282,25 @@
           return;
         }
         $('no-game-box').classList.add('hidden');
+        if (!State.inviteToken) {
+          $('gate-subtitle').textContent = 'Invitation required';
+          $('invite-banner').classList.add('hidden');
+          $('seat-grid').innerHTML = '';
+          $('seat-availability').textContent = '';
+          $('join-btn').disabled = true;
+          $('join-btn').classList.add('hidden');
+          const gridLabel = $('seat-grid-label');
+          if (gridLabel) gridLabel.classList.add('hidden');
+          const watchBtn = $('watch-btn');
+          if (watchBtn) watchBtn.classList.add('hidden');
+          $('join-error').textContent = 'This table is private. Open the invitation link the host shared (it contains ?t=CML-…).';
+          $('join-error').classList.remove('hidden');
+          setConn('Invitation required', false);
+          return;
+        }
+        $('join-btn').classList.remove('hidden');
+        const gridLabel = $('seat-grid-label');
+        if (gridLabel) gridLabel.classList.remove('hidden');
         renderJoin(house);
       }
 
@@ -1335,7 +1362,7 @@
           watch.disabled = false;
           watch.onclick = async () => {
             try {
-              const view = await api('api/join', { method: 'POST', body: { name: 'Spectator', spectate: true } });
+              const view = await api('api/join', { method: 'POST', body: { name: 'Spectator', spectate: true, token: shareToken() } });
               startHeartbeat();
               enterTable(view);
             } catch (err) {
@@ -1364,7 +1391,7 @@
         localStorage.setItem('camelup_v2_name', name);
         $('join-btn').disabled = true;
         try {
-          const view = await api('api/join', { method: 'POST', body: { name, seat: State.chosenSeat } });
+          const view = await api('api/join', { method: 'POST', body: { name, seat: State.chosenSeat, token: shareToken() } });
           startHeartbeat();
           enterTable(view);
         } catch (err) {
@@ -1540,6 +1567,8 @@
         const humans = st.seats.filter((row) => row.kind === 'human').length;
         $('lobby-status').textContent = `${st.seats.length}/${maxSeats} seats · ${humans} human · ${st.aiCount} robot${st.aiCount === 1 ? '' : 's'}`;
         $('lobby-invite-link').value = inviteLink();
+        const rotate = $('rotate-invite-btn');
+        if (rotate) rotate.classList.toggle('hidden', !view.you.isHost);
 
         const controls = $('host-controls');
         controls.classList.toggle('hidden', !isHost);

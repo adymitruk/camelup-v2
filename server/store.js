@@ -158,11 +158,11 @@ class Store {
     return `T-${Date.now().toString(36).toUpperCase().slice(-4)}${crypto.randomInt(100, 999)}`;
   }
 
-  createHouse(tableId) {
+  createHouse(tableId, shareToken = null) {
     fs.mkdirSync(this.eventsDir(tableId), { recursive: true });
     this.append(tableId, {
       type: 'TABLE_OPENED',
-      payload: { tableId, inviteCode: null, seatCount: 0 },
+      payload: { tableId, shareToken, seatCount: 0 },
       actor: 'system'
     });
     return tableId;

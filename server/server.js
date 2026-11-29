@@ -158,6 +158,28 @@ function readBody(req, limit = 64 * 1024) {
   });
 }
 
+const TOKEN_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function newShareToken() {
+  const part = (n) => Array.from({ length: n },
+    () => TOKEN_ALPHABET[crypto.randomInt(TOKEN_ALPHABET.length)]).join('');
+  return `CML-${part(4)}-${part(4)}`;
+}
+
+function sanitizeToken(value) {
+  return String(value || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 16);
+}
+
+/* Tables created before share tokens existed get one on first use. */
+function ensureShareToken(tableId) {
+  const d = store.load(tableId);
+  if (!d || d.state.shareToken) return null;
+  const token = newShareToken();
+  append(tableId, { type: 'TOKEN_ROTATED', payload: { shareToken: token } }, 'system');
+  store.audit('share_token_issued', { tableId });
+  return token;
+}
+
 function sanitizeName(name) {
   return String(name || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 16);
 }
@@ -208,6 +230,7 @@ function viewFor(tableId, sid) {
     tableId,
     seq: d.seq,
     phase: state.phase,
+    shareToken: state.shareToken || null,
     turnDeadline: (state.phase === 'playing' && state.turnTimeoutSec)
       ? (d.lastTs || Date.now()) + state.turnTimeoutSec * 1000
       : null,
@@ -552,11 +575,18 @@ async function route(req, res, pathname, query) {
 
     const d = store.load(HOUSE_ID);
     if (!d) return sendJson(res, 409, { error: 'The host has not set up a game yet.' });
-    const st = d.state;
+    ensureShareToken(HOUSE_ID);
+    const d2 = store.load(HOUSE_ID);
+    const st = d2.state;
     if (Array.isArray(st.revokedSids) && st.revokedSids.includes(sid)) {
       return sendJson(res, 403, { error: 'Your access to this table was revoked.' });
     }
     const mine = st.seats.filter((row) => row.sid === sid);
+    const provided = sanitizeToken(body.token || new URL(req.url, 'http://localhost').searchParams.get('t'));
+    const invited = !st.shareToken || provided === st.shareToken;
+    if (!mine.length && !invited) {
+      return sendJson(res, 403, { error: 'This invitation link is not valid. Ask the host for a fresh one.' });
+    }
 
     if (st.phase !== 'lobby') {
       if (!mine.length) {
@@ -625,6 +655,20 @@ async function route(req, res, pathname, query) {
     if (!row) return sendJson(res, 404, { error: 'No such seat.' });
     if (row.sid) return sendJson(res, 409, { error: 'That seat has a player in it.' });
     append(sess.tableId, { type: 'SEAT_REMOVED', payload: { seat } }, sess.sid);
+    return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
+  }
+
+  if (pathname === '/api/lobby/token/rotate' && method === 'POST') {
+    const sess = playerSession(req);
+    if (!sess) return sendJson(res, 401, { error: 'Not seated at a table.' });
+    const d = store.load(sess.tableId);
+    if (!d) return sendJson(res, 404, { error: 'Table not found.' });
+    if (!isHost(d.state, sess.sid) && !adminSession(req)) {
+      return sendJson(res, 403, { error: 'Only the host can issue a new link.' });
+    }
+    const shareToken = newShareToken();
+    append(sess.tableId, { type: 'TOKEN_ROTATED', payload: { shareToken } }, sess.sid);
+    store.audit('share_token_rotated', { tableId: sess.tableId });
     return sendJson(res, 200, viewFor(sess.tableId, sess.sid));
   }
 
@@ -870,7 +914,8 @@ async function route(req, res, pathname, query) {
     const existing = playerSession(req);
     const sid = existing && existing.sid ? existing.sid : crypto.randomBytes(9).toString('hex');
 
-    store.createHouse(HOUSE_ID);
+    const shareToken = newShareToken();
+    store.createHouse(HOUSE_ID, shareToken);
     store.audit('game_created', { tableId: HOUSE_ID, seats: seatCount, robots: robotCount });
     append(HOUSE_ID, {
       type: 'PLAYER_JOINED',
@@ -939,6 +984,8 @@ const server = http.createServer((req, res) => {
     else try { res.end(); } catch { /* ignore */ }
   });
 });
+
+if (store.load(HOUSE_ID)) ensureShareToken(HOUSE_ID);
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`${nowIso()} camelup-v2 listening on 127.0.0.1:${PORT} data=${DATA_DIR} base=${BASE_PATH}`);

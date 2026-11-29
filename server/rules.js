@@ -58,6 +58,7 @@ function createState() {
     lastMove: null,
     moveCounter: 0,
     revokedSids: [],
+    shareToken: null,
     turnTimeoutSec: 30,
     logs: []
   };
@@ -179,6 +180,12 @@ function apply(prevState, event) {
       break;
     }
 
+    case 'TOKEN_ROTATED': {
+      state.shareToken = p.shareToken || null;
+      log(state, '🔗 A new invitation link was generated.');
+      break;
+    }
+
     case 'HOST_TRANSFERRED': {
       state.hostSid = p.toSid || null;
       const next = state.players.find((pl) => pl.sid === p.toSid)
@@ -271,6 +278,11 @@ function apply(prevState, event) {
         pid: null
       }));
       recomputeSeats(state);
+      break;
+    }
+
+    case 'TABLE_OPENED': {
+      state.shareToken = p.shareToken || state.shareToken || null;
       break;
     }
 

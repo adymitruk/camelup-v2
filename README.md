@@ -6,7 +6,12 @@ Open the page. If no game exists, the host signs in with the admin password and 
 choosing the table size (2–5 players) and how many of those seats are robots. The host takes
 the first character.
 
-Anyone else who opens the same URL gets a **character picker** listing the seats still free —
+The lobby's share field holds the **invitation link** — the table token is in the URL
+(`…/camelup-v2/?t=CML-XXXX-XXXX`). The bare URL only shows *Invitation required*; the token is
+checked server-side on join, and rotating it in the lobby kills every link already shared.
+The public table summary never exposes it.
+
+Anyone who opens the invitation link gets a **character picker** listing the seats still free —
 Explorer, Falcon, Cobra, Scribe or Pharaoh — plus the name field. They pick one and join. Seats
 can still be added or removed in the lobby, and the host starts the race when everyone is in.
 

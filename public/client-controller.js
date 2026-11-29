@@ -83,6 +83,7 @@
         lastHistory: 0,
         sceneReady: false,
         finishedShown: false,
+        inviteToken: new URLSearchParams(location.search).get('t') || '',
         createSeats: 4,
         createRobots: 1,
         lastMoveId: 0,
@@ -110,8 +111,13 @@
         if (dot) dot.className = `w-2 h-2 rounded-full ${ok ? 'bg-emerald-400' : 'bg-amber-400'} animate-pulse`;
       }
 
+      function shareToken() {
+        return (State.view && State.view.shareToken) || State.inviteToken || '';
+      }
+
       function inviteLink() {
-        return `${location.origin}${location.pathname}`;
+        const token = shareToken();
+        return `${location.origin}${location.pathname}${token ? `?t=${encodeURIComponent(token)}` : ''}`;
       }
 
       function myPlayer(st) {
@@ -176,6 +182,25 @@
           return;
         }
         $('no-game-box').classList.add('hidden');
+        if (!State.inviteToken) {
+          $('gate-subtitle').textContent = 'Invitation required';
+          $('invite-banner').classList.add('hidden');
+          $('seat-grid').innerHTML = '';
+          $('seat-availability').textContent = '';
+          $('join-btn').disabled = true;
+          $('join-btn').classList.add('hidden');
+          const gridLabel = $('seat-grid-label');
+          if (gridLabel) gridLabel.classList.add('hidden');
+          const watchBtn = $('watch-btn');
+          if (watchBtn) watchBtn.classList.add('hidden');
+          $('join-error').textContent = 'This table is private. Open the invitation link the host shared (it contains ?t=CML-…).';
+          $('join-error').classList.remove('hidden');
+          setConn('Invitation required', false);
+          return;
+        }
+        $('join-btn').classList.remove('hidden');
+        const gridLabel = $('seat-grid-label');
+        if (gridLabel) gridLabel.classList.remove('hidden');
         renderJoin(house);
       }
 
@@ -237,7 +262,7 @@
           watch.disabled = false;
           watch.onclick = async () => {
             try {
-              const view = await api('api/join', { method: 'POST', body: { name: 'Spectator', spectate: true } });
+              const view = await api('api/join', { method: 'POST', body: { name: 'Spectator', spectate: true, token: shareToken() } });
               startHeartbeat();
               enterTable(view);
             } catch (err) {
@@ -266,7 +291,7 @@
         localStorage.setItem('camelup_v2_name', name);
         $('join-btn').disabled = true;
         try {
-          const view = await api('api/join', { method: 'POST', body: { name, seat: State.chosenSeat } });
+          const view = await api('api/join', { method: 'POST', body: { name, seat: State.chosenSeat, token: shareToken() } });
           startHeartbeat();
           enterTable(view);
         } catch (err) {
@@ -442,6 +467,8 @@
         const humans = st.seats.filter((row) => row.kind === 'human').length;
         $('lobby-status').textContent = `${st.seats.length}/${maxSeats} seats · ${humans} human · ${st.aiCount} robot${st.aiCount === 1 ? '' : 's'}`;
         $('lobby-invite-link').value = inviteLink();
+        const rotate = $('rotate-invite-btn');
+        if (rotate) rotate.classList.toggle('hidden', !view.you.isHost);
 
         const controls = $('host-controls');
         controls.classList.toggle('hidden', !isHost);
