@@ -172,6 +172,7 @@
         pyramidShakeT: 0,
         flights: [],              // { mesh, from, to, arcH, t, dur, spin, resolve }
         pulseRings: [],           // { mesh, t, dur }
+        particles: [],            // { mesh, vx, vy, vz, rx, ry, rz, gravity, drag, t, dur }
         camelAnim: null,          // active multi-camel waypoint animation
 
         // Direct 3D placement mode
@@ -1251,6 +1252,13 @@
           while (this.scoringMeshes.length) {
             this.scene.remove(this.scoringMeshes.pop());
           }
+          while (this.particles.length) {
+            this.scene.remove(this.particles.pop().mesh);
+          }
+          // Ensure no player figurine was left hidden if a scoring spotlight was interrupted
+          Object.values(this.playerStations).forEach((st) => {
+            if (st.figure) st.figure.visible = true;
+          });
           if (this.camelAnim) {
             const done = this.camelAnim.resolve;
             this.camelAnim = null;
@@ -1540,50 +1548,165 @@
           return this.spawnFlight(coin, fromVec, st.coinWorld, { arcH: 2.8, dur: 0.45, spin: true });
         },
 
-        /* End-of-leg 3D scoring breakdown animation:
-         * 1) Used pieces (pyramid tickets, leg bet cards, placed desert tiles) FLY UP above each player
-         * 2) PAUSE & SHOW floating 3D points badges (+5💰, +1💰, −1💰, ↩ Tile) + coin flights
-         * 3) FLY HOME cleanly to board stacks / player trays! */
-        async animateLegScoringBreakdown(breakdown, players) {
+        /* Vibrant 3D confetti fountain shooting UPWARD for positive scores! */
+        spawnConfettiBurst(origin, count = 42) {
+          if (!this.ready || document.hidden) return;
+          const colors = [0xfbbf24, 0x34d399, 0x38bdf8, 0xf472b6, 0xa855f7, 0xf97316, 0xfef08a, 0x22c55e];
+          const geo = new THREE.BoxGeometry(0.18, 0.03, 0.30);
+          for (let i = 0; i < count; i++) {
+            const mat = new THREE.MeshStandardMaterial({
+              color: colors[i % colors.length],
+              emissive: colors[i % colors.length],
+              emissiveIntensity: 0.25,
+              roughness: 0.35
+            });
+            const m = new THREE.Mesh(geo, mat);
+            m.position.copy(origin).add(new THREE.Vector3(
+              (Math.random() - 0.5) * 1.4,
+              (Math.random() - 0.3) * 0.5,
+              (Math.random() - 0.5) * 1.4
+            ));
+            const angle = Math.random() * Math.PI * 2;
+            const speed = 1.4 + Math.random() * 3.4;
+            this.scene.add(m);
+            this.particles.push({
+              mesh: m,
+              vx: Math.cos(angle) * speed,
+              vy: 4.8 + Math.random() * 4.4,   // flies UP joyfully!
+              vz: Math.sin(angle) * speed,
+              rx: (Math.random() - 0.5) * 14,
+              ry: (Math.random() - 0.5) * 14,
+              rz: (Math.random() - 0.5) * 14,
+              gravity: 5.2,
+              drag: 0.965,                     // airy flutter
+              t: 0,
+              dur: 1.7 + Math.random() * 0.65
+            });
+          }
+        },
+
+        /* 3D crumbling chocolate-chip cookie animation for negative scores! */
+        async spawnCrumblingCookie(origin) {
+          if (!this.ready || document.hidden) return;
+          // Show whole chocolate-chip cookie briefly, wobble/crack, then shatter into tumbling crumbs!
+          const cookieGroup = new THREE.Group();
+          const doughMat = new THREE.MeshStandardMaterial({ color: 0xc68642, roughness: 0.85 });
+          const chipMat = new THREE.MeshStandardMaterial({ color: 0x3b1f0e, roughness: 0.5 });
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.76, 0.22, 16), doughMat);
+          disc.rotation.x = Math.PI / 2;
+          cookieGroup.add(disc);
+          // Chocolate chips embedded on both faces
+          const chipOffsets = [[-0.28, 0.18], [0.22, 0.28], [0.02, -0.05], [-0.25, -0.26], [0.30, -0.18], [0.05, 0.38]];
+          chipOffsets.forEach(([cx, cy]) => {
+            const chip = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 6), chipMat);
+            chip.position.set(cx, cy, 0.10);
+            cookieGroup.add(chip);
+          });
+          cookieGroup.position.copy(origin);
+          this.scene.add(cookieGroup);
+          this.scoringMeshes.push(cookieGroup);
+
+          // Brief crack/shake wobble (220ms)
+          const t0 = performance.now();
+          await new Promise((resolve) => {
+            const step = () => {
+              const dt = (performance.now() - t0) / 220;
+              if (dt >= 1 || !this.ready) { resolve(); return; }
+              cookieGroup.position.x = origin.x + Math.sin(dt * 36) * 0.12;
+              cookieGroup.rotation.z = Math.sin(dt * 28) * 0.22;
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          });
+
+          // Remove intact cookie & burst into crumbling dough chunks + chocolate chips!
+          this.scene.remove(cookieGroup);
+          const sIdx = this.scoringMeshes.indexOf(cookieGroup);
+          if (sIdx !== -1) this.scoringMeshes.splice(sIdx, 1);
+
+          const crumbGeo = new THREE.DodecahedronGeometry(0.18, 0);
+          const chipGeo = new THREE.DodecahedronGeometry(0.10, 0);
+          for (let i = 0; i < 28; i++) {
+            const isChip = i % 4 === 0;
+            const m = new THREE.Mesh(isChip ? chipGeo : crumbGeo, isChip ? chipMat : doughMat);
+            const sc = isChip ? (0.8 + Math.random() * 0.5) : (0.55 + Math.random() * 0.95);
+            m.scale.set(sc, sc * 0.72, sc * 0.9);
+            m.position.copy(origin).add(new THREE.Vector3(
+              (Math.random() - 0.5) * 0.9,
+              (Math.random() - 0.5) * 0.5,
+              (Math.random() - 0.5) * 0.9
+            ));
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 0.8 + Math.random() * 2.4;
+            this.scene.add(m);
+            this.particles.push({
+              mesh: m,
+              vx: Math.cos(ang) * spd,
+              vy: 0.6 + Math.random() * 1.8,   // slight crack pop then falls!
+              vz: Math.sin(ang) * spd,
+              rx: (Math.random() - 0.5) * 11,
+              ry: (Math.random() - 0.5) * 11,
+              rz: (Math.random() - 0.5) * 11,
+              gravity: 11.5,                   // crumbly downward fall
+              drag: 0.99,
+              t: 0,
+              dur: 1.4 + Math.random() * 0.5
+            });
+          }
+        },
+
+        /* Per-player end-of-leg 3D spotlight ceremony above the pyramid:
+         * For EACH player who had used pieces (one at a time):
+         * 1) Player figurine + their used pieces FLY UP above the pyramid
+         * 2) PAUSE & show +/- score badges + CONFETTI (positive) / CRUMBLING COOKIE (negative)
+         * 3) Player floats BACK to their seat FIRST (updating coins & leaderboard +/-!)
+         * 4) Used pieces fly BACK to their homes (tickets -> board, leg bets -> piles, desert tile -> tray)
+         * 5) Next player! */
+        async animateLegScoringBreakdown(breakdown, players, { onPlayerStart, onPlayerLanded, playPositive, playNegative } = {}) {
           if (!this.ready || !breakdown || !breakdown.length || document.hidden) {
-            return this.animatePayouts(
-              (breakdown || []).map((b) => ({ playerId: b.playerId, amount: b.net })),
-              players
-            );
+            for (const b of (breakdown || [])) {
+              if (onPlayerStart) onPlayerStart(b);
+              if (onPlayerLanded) onPlayerLanded(b);
+            }
+            return;
           }
 
           const pause = (ms) => new Promise((r) => setTimeout(r, ms));
-          const pieces = [];   // { mesh, startPos, hoverPos, homePos, badgeText, badgeColors }
-          const summarySprites = [];
+          const pyramidSpot = new THREE.Vector3(0, 4.15, 0);
           const bank = new THREE.Vector3(0, 2.4, 0);
 
-          breakdown.forEach((b) => {
+          for (const b of breakdown) {
             const pl = (players || []).find((p) => p.id === b.playerId);
             const seat = b.seat != null ? b.seat : (pl ? (pl.seat != null ? pl.seat : pl.index) : 0);
             const st = this.playerStations[seat];
-            if (!st) return;
+            if (!st) {
+              if (onPlayerStart) onPlayerStart(b);
+              if (onPlayerLanded) onPlayerLanded(b);
+              continue;
+            }
 
-            // Compute a neat fan tangent perpendicular to radial direction from board center
-            const rad = new THREE.Vector3(Math.cos(st.angle), 0, Math.sin(st.angle));
-            const tan = new THREE.Vector3(-Math.sin(st.angle), 0, Math.cos(st.angle));
-            const baseHover = new THREE.Vector3(
-              rad.x * 11.2,
-              3.9,
-              rad.z * 11.2
-            );
+            // Compute camera-facing right/forward vectors so fanned pieces always face the viewer!
+            const camDir = new THREE.Vector3();
+            this.camera.getWorldDirection(camDir);
+            camDir.y = 0;
+            if (camDir.lengthSq() < 0.001) camDir.set(0, 0, -1);
+            camDir.normalize();
+            const camRight = new THREE.Vector3(-camDir.z, 0, camDir.x).normalize();
+            const faceCamYaw = Math.atan2(-camDir.x, -camDir.z);
 
+            // Build all used pieces for THIS player
             const entryPieces = [];
 
-            // 1) Pyramid tickets earned this leg -> return to board ticket stack
             const ticketItem = (b.items || []).find((it) => it.kind === 'ticket');
             if (ticketItem && ticketItem.count > 0) {
               const mesh = new THREE.Mesh(
-                new THREE.BoxGeometry(0.95, 0.12, 0.68),
+                new THREE.BoxGeometry(1.05, 0.12, 0.74),
                 new THREE.MeshStandardMaterial({ map: makeCardTexture('#f59e0b', `🎟×${ticketItem.count}`, 'TICKET'), roughness: 0.35 })
               );
               mesh.castShadow = true;
               entryPieces.push({
                 mesh,
+                delta: ticketItem.delta,
                 startPos: st.ticketWorld.clone().add(new THREE.Vector3(0, 0.3, 0)),
                 homePos: this.ticketOrigin.clone(),
                 badgeText: `+${ticketItem.delta}💰`,
@@ -1593,18 +1716,18 @@
               });
             }
 
-            // 2) Leg betting cards -> return to their colored leg bet stack on the board
             (b.items || []).filter((it) => it.kind === 'legBet').forEach((bet) => {
               const def = CAMEL_DEFS.find((c) => c.id === bet.camelId) || CAMEL_DEFS[0];
               const stackSlot = this.legStackMeshes[bet.camelId];
               const mesh = new THREE.Mesh(
-                new THREE.BoxGeometry(0.86, 0.08, 1.18),
+                new THREE.BoxGeometry(0.95, 0.08, 1.28),
                 new THREE.MeshStandardMaterial({ map: makeCardTexture(def.css, bet.value, def.name.toUpperCase()), roughness: 0.35 })
               );
               mesh.castShadow = true;
               const positive = bet.delta >= 0;
               entryPieces.push({
                 mesh,
+                delta: bet.delta,
                 startPos: st.cardWorld.clone().add(new THREE.Vector3(0, 0.3, 0)),
                 homePos: stackSlot ? stackSlot.worldPos.clone() : bank.clone(),
                 badgeText: bet.label || `${positive ? '+' : '−'}${Math.abs(bet.delta)}💰`,
@@ -1614,13 +1737,12 @@
               });
             });
 
-            // 3) Placed Oasis/Mirage desert tile -> lifts straight off the track & returns to player's tray!
             if (b.desertTile && b.desertTile.spaceIdx != null) {
               const sp = this.spaceCoords[b.desertTile.spaceIdx];
               if (sp) {
                 const isOasis = b.desertTile.type === 'oasis';
                 const mesh = new THREE.Mesh(
-                  new THREE.CylinderGeometry(0.74, 0.78, 0.14, 18),
+                  new THREE.CylinderGeometry(0.76, 0.80, 0.14, 18),
                   new THREE.MeshStandardMaterial({
                     color: isOasis ? 0x10b981 : 0xe11d48,
                     emissive: isOasis ? 0x064e3b : 0x4c0519,
@@ -1630,6 +1752,7 @@
                 mesh.castShadow = true;
                 entryPieces.push({
                   mesh,
+                  delta: 0,
                   startPos: new THREE.Vector3(sp.x, 0.45, sp.z),
                   homePos: st.tileWorld.clone().add(new THREE.Vector3(0, 0.2, 0)),
                   badgeText: isOasis ? '↩ Oasis' : '↩ Mirage',
@@ -1640,75 +1763,130 @@
               }
             }
 
-            // Lay out pieces neatly in a horizontal fan above this player
+            if (!entryPieces.length) {
+              if (onPlayerStart) onPlayerStart(b);
+              if (onPlayerLanded) onPlayerLanded(b);
+              continue;
+            }
+
+            // Clear ONLY this player's tray/desert tile right as their pieces lift up!
+            if (onPlayerStart) onPlayerStart(b);
+
+            // Lay out pieces in a clean horizontal arc in front of the hovering player above the pyramid
             const n = entryPieces.length;
             entryPieces.forEach((ep, i) => {
-              const offset = (i - (n - 1) / 2) * 1.45;
-              ep.hoverPos = baseHover.clone().addScaledVector(tan, offset);
-              pieces.push(ep);
+              const offset = (i - (n - 1) / 2) * 1.95;
+              ep.hoverPos = pyramidSpot.clone()
+                .addScaledVector(camRight, offset)
+                .addScaledVector(camDir, -1.65)
+                .add(new THREE.Vector3(0, 0.45, 0));
             });
 
-            // Player net total badge above their fan
+            // Create spotlight figurine (copy of this player's character) & hide seated figurine during flight
+            const seatOrigin = new THREE.Vector3(st.group.position.x, 0.15, st.group.position.z);
+            const spotlightFig = this.createCharacterFigurine(seat, !!(pl && pl.isAI));
+            spotlightFig.scale.set(1.18, 1.18, 1.18);
+            const hadHostCrown = !!(st.hostCrown && st.hostCrown.visible);
+            if (st.figure) st.figure.visible = false;
+            if (hadHostCrown) st.hostCrown.visible = false;
+            this.scoringMeshes.push(spotlightFig);
+
+            // BEAT 1: Player figurine + their used pieces FLY UP together above the pyramid!
+            const figUp = this.spawnFlight(spotlightFig, seatOrigin, pyramidSpot, {
+              arcH: 2.2, dur: 0.48, spin: false, removeOnEnd: false
+            }).then(() => {
+              spotlightFig.rotation.set(0, faceCamYaw, 0);
+            });
+            const piecesUp = entryPieces.map((ep) => {
+              this.scoringMeshes.push(ep.mesh);
+              return this.spawnFlight(ep.mesh, ep.startPos, ep.hoverPos, {
+                arcH: 2.1, dur: 0.48, spin: true, removeOnEnd: false
+              }).then(() => {
+                ep.mesh.rotation.set(0.42, faceCamYaw, 0);
+              });
+            });
+            await Promise.all([figUp, ...piecesUp]);
+
+            // BEAT 2: Show floating +/- score badges + CONFETTI (positive) / CRUMBLING COOKIE (negative)!
+            const activeBadges = [];
+            let hasPos = false;
+            let hasNeg = false;
+            const fxJobs = [];
+
+            entryPieces.forEach((ep) => {
+              const sp = makePointsBadgeSprite(ep.badgeText, ep.badgeBg, ep.badgeBorder, ep.badgeColor);
+              sp.position.copy(ep.hoverPos).add(new THREE.Vector3(0, 1.05, 0));
+              this.scene.add(sp);
+              this.scoringMeshes.push(sp);
+              activeBadges.push(sp);
+              if (ep.delta > 0) hasPos = true;
+              if (ep.delta < 0) {
+                hasNeg = true;
+                fxJobs.push(this.spawnCrumblingCookie(ep.hoverPos.clone().add(new THREE.Vector3(0, -0.45, 0))));
+              }
+            });
+
             if (b.items && b.items.length) {
               const netStr = `${b.name}: ${b.net >= 0 ? '+' : '−'}${Math.abs(b.net)}💰`;
               const netSprite = makePointsBadgeSprite(
                 netStr,
-                b.net >= 0 ? '#14532d' : '#7f1d1d',
-                b.net >= 0 ? '#fbbf24' : '#f87171',
+                b.net > 0 ? '#065f46' : (b.net < 0 ? '#7f1d1d' : '#1e293b'),
+                b.net > 0 ? '#fbbf24' : (b.net < 0 ? '#fb7185' : '#94a3b8'),
                 '#fef9c3'
               );
-              netSprite.scale.set(3.2, 0.96, 1);
-              netSprite.position.copy(baseHover).add(new THREE.Vector3(0, 1.85, 0));
-              summarySprites.push({ sprite: netSprite, seat, net: b.net });
+              netSprite.scale.set(3.4, 1.02, 1);
+              netSprite.position.copy(pyramidSpot).add(new THREE.Vector3(0, 2.75, 0));
+              this.scene.add(netSprite);
+              this.scoringMeshes.push(netSprite);
+              activeBadges.push(netSprite);
             }
-          });
 
-          if (!pieces.length) return;
+            // Trigger positive confetti fountain and/or negative crumbling cookie + sound!
+            if (b.net > 0 || (hasPos && b.net >= 0)) {
+              if (playPositive) playPositive();
+              this.spawnConfettiBurst(pyramidSpot.clone().add(new THREE.Vector3(0, 1.2, 0)), 44);
+              fxJobs.push(this.animateCoinToPlayer(pyramidSpot.clone(), seat));
+            } else if (b.net < 0 || hasNeg) {
+              if (playNegative) playNegative();
+              if (!hasNeg) {
+                fxJobs.push(this.spawnCrumblingCookie(pyramidSpot.clone().add(new THREE.Vector3(0, 1.4, 0))));
+              }
+            }
 
-          // PHASE 1: Fly all used pieces UP to their presentation spots
-          await Promise.all(pieces.map((ep) => {
-            this.scoringMeshes.push(ep.mesh);
-            return this.spawnFlight(ep.mesh, ep.startPos, ep.hoverPos, {
-              arcH: 1.1, dur: 0.48, spin: true, removeOnEnd: false
-            }).then(() => {
-              ep.mesh.rotation.set(0.35, 0, 0);
+            await Promise.all([...fxJobs, pause(1350)]);
+
+            // Clear badges before player floats back
+            activeBadges.forEach((sp) => {
+              this.scene.remove(sp);
+              const idx = this.scoringMeshes.indexOf(sp);
+              if (idx !== -1) this.scoringMeshes.splice(idx, 1);
             });
-          }));
 
-          // PHASE 2: Pop crisp 3D point badges above every piece + fly coins + PAUSE so everyone reads scores!
-          const activeBadges = [];
-          pieces.forEach((ep) => {
-            const sp = makePointsBadgeSprite(ep.badgeText, ep.badgeBg, ep.badgeBorder, ep.badgeColor);
-            sp.position.copy(ep.hoverPos).add(new THREE.Vector3(0, 0.95, 0));
-            this.scene.add(sp);
-            this.scoringMeshes.push(sp);
-            activeBadges.push(sp);
-          });
-          const coinJobs = [];
-          summarySprites.forEach(({ sprite, seat, net }) => {
-            this.scene.add(sprite);
-            this.scoringMeshes.push(sprite);
-            activeBadges.push(sprite);
-            if (net > 0) coinJobs.push(this.animateCoinToPlayer(bank, seat));
-          });
-          await Promise.all([...coinJobs, pause(1750)]);
-
-          // Remove point badges before sending pieces home
-          activeBadges.forEach((sp) => {
-            this.scene.remove(sp);
-            const idx = this.scoringMeshes.indexOf(sp);
-            if (idx !== -1) this.scoringMeshes.splice(idx, 1);
-          });
-
-          // PHASE 3: Fly every piece cleanly HOME (tickets -> board stack, leg bets -> colored stacks, tiles -> trays)
-          await Promise.all(pieces.map((ep) => {
-            const idx = this.scoringMeshes.indexOf(ep.mesh);
-            if (idx !== -1) this.scoringMeshes.splice(idx, 1);
-            this.scene.remove(ep.mesh);
-            return this.spawnFlight(ep.mesh, ep.hoverPos, ep.homePos, {
-              arcH: 2.2, dur: 0.56, spin: true, removeOnEnd: true
+            // BEAT 3: Player floats BACK to their seat FIRST!
+            const figIdx = this.scoringMeshes.indexOf(spotlightFig);
+            if (figIdx !== -1) this.scoringMeshes.splice(figIdx, 1);
+            this.scene.remove(spotlightFig);
+            await this.spawnFlight(spotlightFig, pyramidSpot, seatOrigin, {
+              arcH: 1.8, dur: 0.40, spin: false, removeOnEnd: true
             });
-          }));
+            if (st.figure) st.figure.visible = true;
+            if (hadHostCrown) st.hostCrown.visible = true;
+
+            // Update this player's coins & animate leaderboard rank fly-out/fly-in RIGHT as they land!
+            if (onPlayerLanded) onPlayerLanded(b);
+
+            // BEAT 4: AFTER the player has returned, their used pieces fly BACK to their homes!
+            await Promise.all(entryPieces.map((ep) => {
+              const idx = this.scoringMeshes.indexOf(ep.mesh);
+              if (idx !== -1) this.scoringMeshes.splice(idx, 1);
+              this.scene.remove(ep.mesh);
+              return this.spawnFlight(ep.mesh, ep.hoverPos, ep.homePos, {
+                arcH: 2.0, dur: 0.48, spin: true, removeOnEnd: true
+              });
+            }));
+
+            await pause(160);
+          }
         },
 
         animatePayouts(payouts, players) {
@@ -1976,6 +2154,27 @@
             if (u >= 1) {
               this.scene.remove(pr.mesh);
               this.pulseRings.splice(i, 1);
+            }
+          }
+
+          // Confetti & crumbling cookie 3D particles
+          for (let i = this.particles.length - 1; i >= 0; i--) {
+            const pt = this.particles[i];
+            pt.t += dt;
+            pt.vy -= pt.gravity * dt;
+            pt.vx *= pt.drag;
+            pt.vz *= pt.drag;
+            pt.mesh.position.x += pt.vx * dt;
+            pt.mesh.position.y += pt.vy * dt;
+            pt.mesh.position.z += pt.vz * dt;
+            pt.mesh.rotation.x += pt.rx * dt;
+            pt.mesh.rotation.y += pt.ry * dt;
+            pt.mesh.rotation.z += pt.rz * dt;
+            const fade = Math.max(0, 1 - pt.t / pt.dur);
+            if (fade < 0.25) pt.mesh.scale.multiplyScalar(0.92);
+            if (pt.t >= pt.dur || pt.mesh.position.y < -0.5) {
+              this.scene.remove(pt.mesh);
+              this.particles.splice(i, 1);
             }
           }
 

@@ -533,7 +533,8 @@ function advanceBots(tableId) {
   const cur = currentPlayer(st);
   if (!cur || !cur.isAI) return false;
   const lastEv = d.recentEvents && d.recentEvents[d.recentEvents.length - 1];
-  const minDelay = (lastEv && lastEv.event && lastEv.event.type === 'CAMEL_PLACED') ? 4200 : BOT_DELAY_MS;
+  const lastType = lastEv && lastEv.event && lastEv.event.type;
+  const minDelay = (lastType === 'CAMEL_PLACED' || lastType === 'LEG_STARTED') ? 4500 : BOT_DELAY_MS;
   if (Date.now() - (d.lastTs || 0) < minDelay) return false;
 
   let action = rules.aiAction(st, Math.random);

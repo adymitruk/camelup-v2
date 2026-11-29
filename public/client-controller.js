@@ -974,7 +974,6 @@
               Scene3D.syncFinishPiles(State.visualWinnerBets, State.visualLoserBets);
               Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
             } else if (ev.type === 'LEG_SCORED') {
-              SoundFX.playCoin();
               showLegOutcome(p.legNumber, p.lines || []);
               // Build breakdown if present (or synthesize from visual trays + desert tiles for older events)
               let breakdown = p.breakdown;
@@ -994,25 +993,52 @@
                   return { playerId: pl.id, seat: pl.seat, name: pl.name, items, desertTile: dt, net: payRow ? payRow.amount : 0 };
                 }).filter((b) => b.items.length || b.desertTile);
               }
-              // Clear used pieces from trays & track as they lift into the air!
+
+              const appliedIds = new Set();
+              // One player at a time: player + used pieces fly up above pyramid -> confetti/crumbling cookie
+              // -> player floats back (updating coins & leaderboard +/-!) -> pieces fly home -> next player!
+              await Scene3D.animateLegScoringBreakdown(breakdown, players, {
+                onPlayerStart: (b) => {
+                  const pl = findPl(b.playerId);
+                  if (pl) { pl.legBets = []; pl.pyramidTickets = 0; }
+                  if (b.desertTile && b.desertTile.spaceIdx != null) {
+                    delete State.visualDesertTiles[b.desertTile.spaceIdx];
+                    Scene3D.syncDesertTiles(State.visualDesertTiles, players);
+                  }
+                  Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
+                  const banner = $('turn-banner-text');
+                  if (banner) {
+                    banner.textContent = `🏜️ Leg ${p.legNumber} Scoring — ${b.name} (${b.net >= 0 ? '+' : '−'}${Math.abs(b.net)}💰)`;
+                  }
+                },
+                onPlayerLanded: (b) => {
+                  appliedIds.add(b.playerId);
+                  const row = (p.payouts || []).find((r) => r.playerId === b.playerId);
+                  const pl = findPl(b.playerId);
+                  if (pl && row) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
+                  Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', State.visualDesertTiles, hostSid);
+                  if (State.view) {
+                    renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
+                  }
+                },
+                playPositive: () => SoundFX.playCoin(),
+                playNegative: () => SoundFX.playCard()
+              });
+
+              // Reconcile any remaining payouts/pieces just in case
+              (p.payouts || []).forEach((row) => {
+                if (appliedIds.has(row.playerId)) return;
+                const pl = findPl(row.playerId);
+                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
+              });
               players.forEach((pl) => { pl.legBets = []; pl.pyramidTickets = 0; });
               State.visualDesertTiles = {};
               Scene3D.syncDesertTiles({}, players);
               Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', {}, hostSid);
-
-              // Pieces fly UP -> PAUSE & SHOW POINTS -> FLY HOME!
-              await Scene3D.animateLegScoringBreakdown(breakdown, players);
-
-              // Now apply coin changes and animate Leaderboard rank fly-out / fly-in!
-              (p.payouts || []).forEach((row) => {
-                const pl = findPl(row.playerId);
-                if (pl) pl.coins = Math.max(0, (pl.coins || 0) + row.amount);
-              });
-              Scene3D.syncPlayers(players, State.view.state.currentPlayerIdx, 'playing', {}, hostSid);
               if (State.view) {
                 renderScoreboard(State.visualStacks, players, State.view.state.currentPlayerIdx, 'playing', hostSid);
               }
-              await sleep(450);
+              await sleep(300);
             } else if (ev.type === 'LEG_STARTED') {
               State.visualTickets = 5;
               State.visualDice = [];
